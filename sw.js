@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════
-//  PilotBrief — Service Worker  v1.9.6
+//  PilotBrief — Service Worker  v1.9.9
 //
 //  Strategy: Offline-first (cache-first for everything)
 //  ─────────────────────────────────────────────────────
@@ -56,15 +56,22 @@
 // ═══════════════════════════════════════════════════════
 'use strict';
 
-const CACHE_NAME    = 'pb-v1.9.7';
+const CACHE_NAME    = 'pb-v1.9.9';
 const PDFJS_VERSION = '3.11.174';
 
 // ── Mandatory shell ────────────────────────────────────
 // These must ALL succeed or SW installation is aborted.
+// ONLY app-critical resources — icons are cosmetic.
 const SHELL_URLS = [
   './',
   './index.html',
   './manifest.json',
+];
+
+// ── Optional shell (best-effort) ──────────────────────
+// Icons for home screen / splash. A missing icon does NOT
+// abort SW install — the app still works offline without them.
+const ICON_URLS = [
   './icon192.png',
   './icon512.png',
 ];
@@ -79,17 +86,17 @@ const CDN_URLS = [
 
 // ── Install ───────────────────────────────────────────
 // Phase 1 (shell) is atomic — any failure aborts install.
-// Phase 2 (CDN)   is best-effort — failures are swallowed.
+// Phase 2 (icons + CDN) is best-effort — failures swallowed.
 self.addEventListener('install', event => {
   event.waitUntil(
     caches.open(CACHE_NAME)
       .then(cache =>
         cache.addAll(SHELL_URLS).then(() =>
           Promise.allSettled(
-            CDN_URLS.map(url =>
+            [...ICON_URLS, ...CDN_URLS].map(url =>
               fetch(url, { cache: 'no-store' })
                 .then(r => { if (r.ok) return cache.put(url, r); })
-                .catch(() => {}) // CDN unreachable — lazy-loader will retry online
+                .catch(() => {}) // missing icon or CDN — non-fatal
             )
           )
         )
@@ -163,6 +170,30 @@ self.addEventListener('fetch', event => {
   // All remaining non-GET requests pass through unintercepted.
   if (event.request.method !== 'GET') return;
 
+  // ── Navigation requests → app shell ──────────────────
+  // iOS Home Screen PWA cold-start navigates to the stored start_url.
+  // caches.match(event.request) performs an exact-URL lookup: if iOS
+  // appends a timestamp query-param, or canonicalises the URL
+  // differently from what was cached at install time, the lookup misses,
+  // the fetch falls through to the network, and offline cold-start fails
+  // with "Connect to Wi-Fi or cellular".
+  //
+  // Fix: for any in-scope navigate-mode request, serve ./index.html
+  // from the cache by name — bypassing URL matching entirely.
+  // Fallback chain: ./index.html → ./ → network → 503 stub.
+  if (event.request.mode === 'navigate') {
+    event.respondWith(
+      caches.match('./index.html')
+        .then(r => r || caches.match('./'))
+        .then(r => r || fetch(event.request))
+        .catch(() => new Response(
+          'Offline — PilotBrief is loading. Flight data in localStorage is intact.',
+          { status: 503, headers: { 'Content-Type': 'text/plain' } }
+        ))
+    );
+    return;
+  }
+
   // ── Cache-first GET ──────────────────────────────────
   // Serve from cache immediately; revalidate same-origin assets
   // in the background. All network failures are silent — no UI
@@ -172,7 +203,7 @@ self.addEventListener('fetch', event => {
       if (cached) {
         // Background revalidation — same-origin only.
         // Failure is swallowed: offline devices must not see errors.
-        if (url.origin === self.location.origin) {
+        if (url.origin === self.location.origin && self.navigator && self.navigator.onLine !== false) {
           fetch(event.request)
             .then(response => {
               if (response && response.ok) {
