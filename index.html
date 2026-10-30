@@ -3817,8 +3817,10 @@ function xNW_standalone(notamText, flightDateISO) {
   }
 
   // ── DDMMMHHmm-DDMMMHHmm (standard Atlas inline) ──────────────────────
-  // Optionally followed by a 4-digit trailing year on the end token
-  const inlineRe = /(\d{2}(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\d{4})-(\d{2}(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\d{4}|PERM)(?:\s+(\d{4}))?/i;
+  // Optionally followed by a 4-digit trailing year on the SAME line only.
+  // [ \t]+ (not \s+) prevents crossing a newline; 20\d{2} rejects pre-2000
+  // values such as schedule times ("1410-2030") that appear on the next line.
+  const inlineRe = /(\d{2}(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\d{4})-(\d{2}(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\d{4}|PERM)(?:[ \t]+(20\d{2})\b)?/i;
   const inM = tu.match(inlineRe);
   if (inM) {
     const endToken      = inM[2];
@@ -3836,29 +3838,35 @@ function xNW_standalone(notamText, flightDateISO) {
     const flightMo = iso ? parseInt(iso.slice(5, 7)) - 1 : new Date().getUTCMonth();
     const endYear   = trailingYear ||
                       (endMo < startMo && endMo < flightMo ? baseYear + 1 : baseYear);
-    let startYear = (endMo < startMo) ? endYear - 1 : endYear;
+    // R2: when NOTAM ID carries /YY, start year = latest Y in [2000+YY, endYear]
+    // such that start(Y) ≤ end.  No /YY → original cross-month heuristic.
+    const idM    = tu.match(/\b[A-Z]\d{4}\/(\d{2})\b/);
+    const endMs  = _parseDateToken(endToken, baseYear, endYear);
+    let startYear;
+    if (idM && endMs !== null) {
+      const issYear = 2000 + parseInt(idM[1]);
+      startYear = endYear; // fallback if no valid Y found in range
+      for (let Y = endYear; Y >= issYear; Y--) {
+        const tryMs = _parseDateToken(inM[1], baseYear, Y);
+        if (tryMs !== null && tryMs <= endMs) { startYear = Y; break; }
+      }
+    } else {
+      startYear = (endMo < startMo) ? endYear - 1 : endYear;
+    }
     let startMs = _parseDateToken(inM[1], baseYear, startYear);
-    const endMs   = _parseDateToken(endToken, baseYear, endYear);
     if (startMs !== null && endMs !== null) {
-      // ── Multi-year NOTAM guard ────────────────────────────────────────
-      // When an explicit trailing year is present (e.g. "22OCT1455-22OCT1454 2027")
-      // and startMo === endMo, the 1-year heuristic sets startYear = endYear,
-      // placing the entire window in the trailing year — either inverted by a
-      // few minutes, or simply shifted years ahead of the flight date. Both
-      // cases suppress NOTAMs that are actually active. Trigger when the trailing
-      // year exceeds the flight base year OR when the window is inverted.
-      // Primary resolution: use the NOTAM ID issuance year (/YY suffix).
-      // Fallback: walk startYear backward until the window is valid.
-      if (trailingYear && (endYear > baseYear || startMs >= endMs)) {
-        const idM = tu.match(/\b[A-Z]\d{4}\/(\d{2})\b/);
+      // ── Safety net: fix any remaining inverted window ──────────────────
+      // Handles same-month NOTAMs where minute precision inverts the window
+      // and edge cases not resolved by the /YY rule above.
+      if (startMs >= endMs) {
         if (idM) {
           const century = Math.floor(endYear / 100) * 100;
           let issYear = century + parseInt(idM[1]);
-          if (issYear > endYear) issYear -= 100; // don't overshoot end year
+          if (issYear > endYear) issYear -= 100;
           const tryMs = _parseDateToken(inM[1], baseYear, issYear);
           if (tryMs !== null && tryMs < endMs) startMs = tryMs;
         }
-        // Safety: decrement startYear until valid (max 5 years back)
+        // Fallback: walk startYear backward until the window is valid (max 5 y)
         if (startMs >= endMs) {
           for (let sy = startYear - 1, lim = 5; sy >= startYear - lim; sy--) {
             const tryMs = _parseDateToken(inM[1], baseYear, sy);
@@ -6172,7 +6180,7 @@ function evalNotams(notams, role, etaMin, acftType, flightDateISO) {
 // ═══════════════════════════════════════════════════════
 //  VERSION
 // ═══════════════════════════════════════════════════════
-const APP_VERSION = '1.9.9';
+const APP_VERSION = '1.9.9-hf1';
 
 // ═══════════════════════════════════════════════════════
 //  THEME — follows system, or manual override
@@ -6251,6 +6259,7 @@ function goToImport() {
 // popToFlights: back button from screen-note always lands on screen-flights.
 // If flights isn't in the stack (e.g. deep-link entry), insert it cleanly.
 function popToFlights() {
+  _clearResumeView();
   // Pop everything above screen-flights, or pop once and ensure flights is shown
   while (_navStack.length > 1 && _navStack[_navStack.length - 1] !== 'screen-flights') {
     const top = _navStack.pop();
@@ -6281,7 +6290,10 @@ function pop() {
     prevEl.classList.add(prev === 'screen-flights' ? 'is-root' : 'is-active');
   }
   // Refresh flight list whenever we return to flights or home
-  if (prev === 'screen-home' || prev === 'screen-flights') renderFlightList();
+  if (prev === 'screen-home' || prev === 'screen-flights') {
+    renderFlightList();
+    _clearResumeView();
+  }
 }
 
 
@@ -6289,6 +6301,28 @@ function pop() {
 // tabs: 'note' | 'airports' | 'ofp' | 'alternates'
 // render=true (default): trigger data build for the selected tab
 let _activeFlightTab = 'note';
+
+// ── Resume-view storage ───────────────────────────────────────────────────
+// Persists {flightId, screen, tab, phase, scrollY} so an iOS Home Screen
+// reload can re-open the crew's last-viewed flight automatically.
+const _RESUME_KEY = 'rp_resume_view';
+function _saveResumeView() {
+  const flights = getFlights();
+  const entry = flights.find(f => f.fltNum === S.fltNum && f.date === S.date);
+  if (!entry) return;
+  try {
+    localStorage.setItem(_RESUME_KEY, JSON.stringify({
+      flightId: entry.id,
+      screen:   _navStack[_navStack.length - 1],
+      tab:      _activeFlightTab,
+      phase:    S.activePhase || 'preflight',
+      scrollY:  window.scrollY || 0
+    }));
+  } catch(e) {}
+}
+function _clearResumeView() {
+  try { localStorage.removeItem(_RESUME_KEY); } catch(e) {}
+}
 
 function switchFlightTab(tab, render = true) {
   _activeFlightTab = tab;
@@ -6310,6 +6344,7 @@ function switchFlightTab(tab, render = true) {
   if (tab === 'airports')  buildAirportCards();
   if (tab === 'alternates') buildAltRouteCards();
   if (tab === 'ofp')        loadOFPPanel();
+  _saveResumeView();
 }
 
 // Populate the OFP viewer panel (was openOFPView)
@@ -6719,6 +6754,7 @@ function deleteFlight(id) {
   }
   putFlights(getFlights().filter(f => f.id !== id));
   _pdfDb.del(id);  // remove PDF binary from IndexedDB
+  _clearResumeView();
   renderFlightList();
 }
 function clearOFPPanel() {
@@ -6776,6 +6812,7 @@ function loadFlight(entry) {
   if (tog) tog.checked = _fcirActive;
   const lbl = document.getElementById('fcirLabel');
   if (lbl) lbl.classList.toggle('active', _fcirActive);
+  _saveResumeView();
 }
 
 function renderFlightList() {
@@ -8075,48 +8112,72 @@ function _ofpRulesetParse(rawText) {
     // Constrain search to remarks section — stop before Company NOTAM section which uses the same dash format
     const notamStart = txt.search(COMPANY_NOTAM.SECTION_ANCHOR);
     const searchTxt  = notamStart > -1 ? txt.slice(0, notamStart) : txt;
+
+    // Find each Flight Plan copy's Remarks section
+    const remarksRe = /^Remarks\s*$/m;
+    const remarksEndRe = /^(?:RAIM VALIDATION|AUTHORIZED CAT|MEL\/CDL|_{10,})/m;
     const delimRe = /^(?:-{10,}|(?:-\s){5,}-)\s*$/mg;
-    const bounds = [];
-    let dm;
-    while ((dm = delimRe.exec(searchTxt)) !== null) {
-      bounds.push(dm.index + dm[0].length);
-    }
-    for (let i = 0; i < bounds.length - 1; i++) {
-      let block = searchTxt.slice(bounds[i], bounds[i + 1]).trim();
-      if (!block || /^[-\s]+$/.test(block)) continue;
-      block = block.replace(/^-\s*\n/, '').replace(/\n-\s*$/, '').trim();
-      const lines = block.split('\n');
-      const foundIcaos = [];
-      let headerLine = '';
-      let headerIdx  = 0;
-      for (let li = 0; li < Math.min(lines.length, 3); li++) {
-        const clean = lines[li].replace(/\*{1,4}|\*\*/g, ' ');
-        const codes = clean.match(/\b([A-Z]{4})\b/g) || [];
-        for (const code of codes) {
-          if (releaseIcaos.has(code) && !foundIcaos.includes(code)) {
-            foundIcaos.push(code);
+
+    let searchPos = 0;
+    let remarksMatch;
+    while ((remarksMatch = remarksRe.exec(searchTxt.slice(searchPos))) !== null) {
+      const remarksStart = searchPos + remarksMatch.index + remarksMatch[0].length;
+      const afterRemarks = searchTxt.slice(remarksStart);
+
+      // Find where this Remarks section ends
+      const endMatch = afterRemarks.search(remarksEndRe);
+      const remarksEnd = endMatch > -1 ? remarksStart + endMatch : searchTxt.length;
+
+      const remarksBlock = searchTxt.slice(remarksStart, remarksEnd);
+
+      // Find all delimiters in this Remarks section
+      const bounds = [];
+      let dm;
+      delimRe.lastIndex = 0;
+      while ((dm = delimRe.exec(remarksBlock)) !== null) {
+        bounds.push(dm.index + dm[0].length);
+      }
+
+      // Process delimiter pairs (0-1, 2-3, 4-5, etc.)
+      for (let i = 0; i < bounds.length - 1; i += 2) {
+        let block = remarksBlock.slice(bounds[i], bounds[i + 1]).trim();
+        if (!block || /^[-\s]+$/.test(block)) continue;
+        block = block.replace(/\n-\s*$/, '').trim();
+        const lines = block.split('\n');
+        const foundIcaos = [];
+        let headerLine = '';
+        let headerIdx  = 0;
+        for (let li = 0; li < Math.min(lines.length, 3); li++) {
+          const clean = lines[li].replace(/\*{1,4}|\*\*/g, ' ');
+          const codes = clean.match(/\b([A-Z]{4})\b/g) || [];
+          for (const code of codes) {
+            if (releaseIcaos.has(code) && !foundIcaos.includes(code)) {
+              foundIcaos.push(code);
+            }
+          }
+          if (foundIcaos.length) {
+            headerLine = lines[li].replace(/\*{1,4}|\*\*/g, '').trim();
+            headerIdx  = li;
+            break;
           }
         }
-        if (foundIcaos.length) {
-          headerLine = lines[li].replace(/\*{1,4}|\*\*/g, '').trim();
-          headerIdx  = li;
-          break;
+        if (!foundIcaos.length) continue;
+        const body = lines.slice(headerIdx + 1)
+          .join('\n')
+          .replace(/^PAGE \d+ OF \d+\s*$/mg, '')
+          .trim();
+        if (!body) continue;
+        for (const icao of foundIcaos) {
+          if (!airportData[icao]) {
+            airportData[icao] = { weather:'', notams:'', opsNotes:null };
+          }
+          if (!airportData[icao].opsNotes) {
+            airportData[icao].opsNotes = { header: headerLine, body };
+          }
         }
       }
-      if (!foundIcaos.length) continue;
-      const body = lines.slice(headerIdx + 1)
-        .join('\n')
-        .replace(/^PAGE \d+ OF \d+\s*$/mg, '')
-        .trim();
-      if (!body) continue;
-      for (const icao of foundIcaos) {
-        if (!airportData[icao]) {
-          airportData[icao] = { weather:'', notams:'', opsNotes:null };
-        }
-        if (!airportData[icao].opsNotes) {
-          airportData[icao].opsNotes = { header: headerLine, body };
-        }
-      }
+
+      searchPos = remarksEnd;
     }
   })();
 
@@ -8589,6 +8650,7 @@ function setPhase(phase) {
   S.activePhase = phase;
   saveFlight();
   renderNote();
+  _saveResumeView();
 }
 
 // ── PREFLIGHT PHASE ───────────────────────────────────────────────────────
@@ -12117,6 +12179,32 @@ renderNote();
   });
 })();
 renderFlightList();
+// ── Resume-view restore ───────────────────────────────────────────────────
+// Re-open the flight the crew was on before iOS reloaded the Home Screen app.
+// Only runs when a stored view exists AND the flight is still in storage.
+// Never runs when entering via the ?shared share-target flow.
+(function() {
+  if (new URLSearchParams(location.search).has('shared')) return;
+  try {
+    const stored = JSON.parse(localStorage.getItem(_RESUME_KEY) || 'null');
+    if (!stored || !stored.flightId) return;
+    const entry = getFlights().find(function(f) { return f.id === stored.flightId; });
+    if (!entry) return;
+    loadFlight(entry);
+    // activePhase is already restored via loadFlight → Object.assign(S, entry.state);
+    // belt-and-suspenders: override if stored phase differs (e.g. phase changed after
+    // the last saveFlight but before the reload)
+    if (stored.phase && stored.phase !== (S.activePhase || 'preflight')) {
+      S.activePhase = stored.phase;
+      renderNote();
+    }
+    if (stored.tab && stored.tab !== 'note') switchFlightTab(stored.tab);
+    if (stored.scrollY) requestAnimationFrame(function() { window.scrollTo(0, stored.scrollY); });
+  } catch(e) {}
+})();
+// Capture scrollY on page-hide so the resume view reflects the crew's scroll
+// position at the exact moment iOS reloads the Home Screen app.
+window.addEventListener('pagehide', _saveResumeView);
 // ── Web Share Target consumer ─────────────────────────────────────
 // When the SW relay redirects to /?shared, boot into the import
 // screen and immediately attempt to consume the pending PDF from the
@@ -12270,12 +12358,18 @@ function loadPdfJs() {
       </div>
     </div>
 
-    <!-- FUTURE USE placeholder -->
-    <div class="settings-section-header" style="margin-top:var(--sp4)">Advanced</div>
+    <!-- CHECK FOR UPDATE -->
+    <div class="settings-section-header" style="margin-top:var(--sp4)">Updates</div>
     <div class="cell-group" style="margin: 0 var(--sp4)">
-      <div class="cell" style="opacity:0.4; cursor:default">
+      <div class="cell" style="cursor:pointer" onclick="checkForUpdate()" role="button" aria-label="Check for update">
+        <div class="cell-icon" style="background:var(--tint)">
+          <svg viewBox="0 0 20 20" fill="none" stroke="white" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M10 3v4M10 3l-2 2M10 3l2 2"/>
+            <path d="M3 10a7 7 0 1 0 14 0 7 7 0 0 0-14 0"/>
+          </svg>
+        </div>
         <div class="cell-content">
-          <span class="cell-title" style="color:var(--label2)">More options coming soon</span>
+          <span class="cell-title">Check for update</span>
         </div>
       </div>
     </div>
@@ -12526,6 +12620,28 @@ function loadPdfJs() {
 </div>
 
 <script>
+// ── Check for update (Settings screen) ──────────────────────────────────
+// Called by the "Check for update" button. Calls registration.update() to
+// ask the browser to re-fetch sw.js; if a new version installs, the SW
+// activate handler posts SW_UPDATED and the banner appears.
+// No automatic check — only runs when the crew taps the button.
+function checkForUpdate() {
+  var reg = window._swReg;
+  if (!reg) { showToast('info', 'Service Worker not registered'); return; }
+  showToast('info', 'Checking for update…');
+  reg.update()
+    .then(function () {
+      // If no waiting SW after update() resolves, we are up to date.
+      if (!reg.waiting) showToast('ok', '✓ Already up to date');
+      // If a new SW is waiting, SW_UPDATED will arrive via the activate
+      // handler and show the update banner — no extra toast needed here.
+    })
+    .catch(function (err) {
+      showToast('err', 'Update check failed — check connection');
+      console.warn('[SW] update() failed:', err);
+    });
+}
+
 // ── Service Worker Registration ───────────────────────────────────────────
 // Must run after all app scripts. Non-blocking — SW failure degrades
 // gracefully (online-only mode); it must never crash or stall the app.
@@ -12538,9 +12654,10 @@ function loadPdfJs() {
 (function () {
   if (!('serviceWorker' in navigator)) return; // not supported (rare)
   window.addEventListener('load', function () {
-    navigator.serviceWorker.register('./sw.js')
+    navigator.serviceWorker.register('./sw.js', { updateViaCache: 'all' })
       .then(function (reg) {
         console.log('[SW] Registered — scope:', reg.scope);
+        window._swReg = reg; // stored for Settings → Check for update
       })
       .catch(function (err) {
         // Non-fatal. App continues in online-only mode.
