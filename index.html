@@ -731,6 +731,8 @@ body {
   background: var(--tint);
   border-radius: 1px 1px 0 0;
 }
+/* Item 4: a status-change alert is pending — icon and label red, active or not (after .active) */
+.flight-tab.apt-alert { color: var(--sys-red); }
 
 /* Tab content panels — only active one visible */
 .flight-panel {
@@ -2077,7 +2079,7 @@ body {
       </svg>
       <span>Briefing</span>
     </button>
-    <button class="flight-tab" id="ftab-airports"  onclick="switchFlightTab('airports')"  aria-label="Airport status">
+    <button class="flight-tab" id="ftab-airports"  onclick="_aptAlertSelect(); switchFlightTab('airports')"  aria-label="Airport status">
       <!-- Control tower -->
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
         <rect x="10" y="14" width="4" height="7" rx="0.5"/>
@@ -7081,7 +7083,7 @@ return API;
 // ═══════════════════════════════════════════════════════
 //  VERSION
 // ═══════════════════════════════════════════════════════
-const APP_VERSION = '1.11.0';
+const APP_VERSION = '1.11.0-hf1';
 
 // ═══════════════════════════════════════════════════════
 //  THEME — follows system, or manual override
@@ -7138,6 +7140,8 @@ function push(screenId) {
   if (screenId === 'screen-flights') renderFlightList();
   if (screenId === 'screen-flight') {
     // Clear OFP panel so loadOFPPanel re-renders for the new flight
+    _ofpViewSeq++;
+    _ofpViewDrop();
     const ofpC = document.getElementById('ofpViewerContainer');
     if (ofpC) ofpC.innerHTML = '';
     const ofpCtr = document.getElementById('ofpPageCounter');
@@ -7242,10 +7246,100 @@ function switchFlightTab(tab, render = true) {
 
   // Trigger data load for the activated tab
   if (!render) return;
-  if (tab === 'airports')  buildAirportCards();
+  if (tab === 'airports')  { buildAirportCards(); _aptAlertScrollFirst(); }
   if (tab === 'alternates') buildAltRouteCards();
   if (tab === 'ofp')        loadOFPPanel();
   _saveResumeView();
+}
+
+// Item 4 (D-TBD-4-1, D-TBD-4-7): the AIRPORT CARD ICON (the Airports pill) is drawn red from an
+// edit that newly worsens an airport (_aptAlertIcon) until the crew selects it (_aptAlertSelect)
+// or no alert is pending any more, whether or not the tab is active. The markers are not touched.
+function _aptAlertTabClass() { return _aptAlertIcon && _aptAlerts.size ? 'apt-alert' : ''; }
+function _aptAlertSyncTab() {
+  if (!_aptAlerts.size) _aptAlertIcon = false;
+  const btn = document.getElementById('ftab-airports');
+  if (btn) btn.classList.toggle('apt-alert', _aptAlertIcon);
+}
+// D-TBD-4-7: a tap on the Airports pill (also when the Airport card is open) clears the icon at
+// once; each airport's marker stays until its card is opened. A resume or a flight load that
+// shows the Airport card (switchFlightTab) is not a selection.
+function _aptAlertSelect() {
+  _aptAlertScroll = _aptAlertIcon && _aptAlerts.size > 0;   // D-TBD-4-6 (O-TBD-4-20): only the tap that clears a red icon
+  _aptAlertIcon = false;
+  _aptAlertSyncTab();
+}
+
+// Scroll position that puts the top of a page just below the sticky bookmark-pill row
+// of the OFP viewer. All inputs are CSS px read at tap time: the viewer's own scrollTop,
+// the viewer's and the page's top edge on screen (their difference does not depend on the
+// current scroll), the height of the pill row, the furthest the viewer can scroll now, and
+// whether every page has been added. null = no position yet, the caller waits for the next
+// page: the page is not on screen (targetTop null), or it is the newest page and the pages
+// added so far do not reach far enough, so the browser would stop the scroll short.
+function _ofpPillScrollTop(scrollTop, containerTop, targetTop, barH, maxScroll, complete) {
+  if (typeof targetTop !== 'number' || !isFinite(targetTop)) return null;
+  // Whole px, rounded down: the page top ends on or just below the pill row, never under it.
+  const top = Math.max(0, Math.floor(scrollTop + (targetTop - containerTop) - (barH > 0 ? barH : 0)));
+  if (top > maxScroll && !complete) return null;
+  return top;
+}
+
+// Sprint 1b PR-3 (Q24 = C, D-TBD-1b-3; pad Q17): where a FlightKeys pill lands. The top edge on screen that
+// _ofpPillScrollTop() puts just below the pill row: the top of the pill's page less a fixed 16 CSS px, so the page
+// top sits 16 px below the row, whatever the section's headingTop (no longer used for the landing). pageTop: the
+// page's place as drawn.
+function _ofpPillTargetTop(pageTop) {
+  if (typeof pageTop !== 'number' || !isFinite(pageTop)) return null;
+  return pageTop - 16;
+}
+
+// Sprint 1b PR-2 (D-TBD-1b-1, E-11 = A): the FlightKeys bookmark pills, in this fixed order whatever the page order,
+// each from the parser's section of that id (ADR-005 §2.6.2), never from the PDF outline. A section the package does
+// not have gives no pill. hscn and pacots get none (Q18). VA only when the volcanic ash page lists an advisory.
+const _OFP_BOOKMARKS = [
+  ['OFP', 'ofp'], ['NOTAMS', 'notamBriefing'], ['WX', 'weatherBriefing'], ['NAT', 'nat'], ['WX Charts', 'wxCharts'],
+  ['TLR', 'tlr'], ['VA', 'va'], ['Jepp', 'charts'], ['INTAMS', 'companyNotams'], ['SIGMET', 'hazardBriefing'],
+];
+// sections[] and volcanicAsh of the parse result → [{ label, pageNum, headingTop }]. Of two sections with one id
+// (the WX Charts runs) the first in page order. headingTop: the section's, or null; never undefined, so it marks a
+// generated pill (the 16 px pad) for scrollToPage. Its value is not used for the landing (PR-3, Q24 = C).
+function _ofpBookmarkPills(sections, volcanicAsh) {
+  const list = Array.isArray(sections) ? sections : [];
+  const pills = [];
+  _OFP_BOOKMARKS.forEach(([label, id]) => {
+    if (id === 'va' && !(volcanicAsh && volcanicAsh.state === 'ADVISORY')) return;
+    let first = null;
+    list.forEach(sec => {
+      if (sec && sec.id === id && Number.isInteger(sec.startPage) && sec.startPage > 0 && (!first || sec.startPage < first.startPage)) first = sec;
+    });
+    if (first) pills.push({ label, pageNum: first.startPage,
+      headingTop: typeof first.headingTop === 'number' && isFinite(first.headingTop) ? first.headingTop : null });
+  });
+  return pills;
+}
+// A FlightKeys flight, from what is saved with it: S.ofpFormat (step 5e-2 on), or the parser findings list, which
+// every FlightKeys import has had since step 5e-1 and no NavBlue flight has (O-76, D118). Never the outline then.
+const _ofpIsFlightKeys = () => S.ofpFormat === 'flightkeys' || Array.isArray(S.ofpFindings);
+
+// Which render owns the OFP viewer. A render takes the next number when it starts; every place that
+// wipes the viewer (clearOFPPanel, push('screen-flight'), a new render) moves it on. Each later step of
+// a render (pdf.js load, the document, the outline, each page, a bookmark tap) first checks that its
+// number is still the current one, and otherwise writes nothing and requests no further page.
+let _ofpViewSeq = 0;
+// The pdf.js document of the render that owns the viewer (its loading task), from the moment the render asks
+// for it. Every place that moves _ofpViewSeq on calls _ofpViewDrop() in the same task, so the document of a
+// render that is superseded is destroyed once: still loading, mid-chain or finished (O-TBD-1v-5). Only the
+// viewer's own documents; the owning render's document is never dropped.
+let _ofpViewTask = null;
+// Sprint 1b PR-2: the owning render's way to draw the FlightKeys pill row once the re-read of a saved flight has
+// the sections (_ofpRederive). Dropped with the render's document.
+let _ofpViewBar = null;
+function _ofpViewDrop() {
+  const task = _ofpViewTask;
+  _ofpViewTask = null;
+  _ofpViewBar = null;
+  if (task) task.destroy().catch(() => {});
 }
 
 // Populate the OFP viewer panel (was openOFPView)
@@ -7257,64 +7351,52 @@ function loadOFPPanel() {
   // A stale "Loading…" placeholder, error message, or raw-text fallback must
   // not block a fresh render — so check for an actual <canvas>, not just any child.
   if (container.querySelector('canvas')) return;
+  const renderSeq = ++_ofpViewSeq;
+  _ofpViewDrop();
+  const owns = () => renderSeq === _ofpViewSeq;
+  // The PDF and its text as they are when this render starts: a later step never reads the globals.
+  const pdfBuf = pdfArrayBuffer, rawText = pdfRawText;
+  // Sprint 1b PR-2: a FlightKeys flight gets the generated pills (_ofpPills), never the outline's; every other
+  // flight (NavBlue) the outline pills, as before.
+  const fk = _ofpIsFlightKeys();
   container.innerHTML = '';
   if (counter) counter.textContent = '';
 
-  if (pdfArrayBuffer) {
+  if (pdfBuf) {
     _pdfDocProxy = null;
     container.innerHTML = '<div style="color:var(--label2);text-align:center;padding:32px;font-size:15px">Loading PDF…</div>';
     loadPdfJs().then(() => {
-      pdfjsLib.getDocument({data: new Uint8Array(pdfArrayBuffer.slice(0))}).promise.then(pdf => {
+      if (!owns()) return;
+      _ofpViewTask = pdfjsLib.getDocument({data: new Uint8Array(pdfBuf.slice(0))});
+      _ofpViewTask.promise.then(pdf => {
+        if (!owns()) return;
         _pdfDocProxy = pdf;
         container.innerHTML = '';
         const total = pdf.numPages;
         if (counter) counter.textContent = `${total} pages`;
         const dpr = window.devicePixelRatio || 1;
 
-        // ── PDF Bookmark Subcards (S-OFP-01) ──────────────────────────
-        // Atlas/Polar OFPs nest section bookmarks under a root entry:
-        //   outline[0] = { title: "NNF/GTI/...", items: [sections...] }
-        const _bmMap = [
-          { re: /^Flight Plan$/i,             label: 'OFP' },
-          { re: /^TLR$/i,                     label: 'TLR' },
-          { re: /Company\s*Notam/i,           label: 'INTAMS' },
-          { re: /Weather|^Wx/i,               label: 'WX/NOTAMS' },
-          { re: /Maps|Charts|Company\s*Docs/i,label: 'CHARTS' },
-        ];
-        pdf.getOutline().then(function(outline) {
-          if (!outline || !outline.length) return;
-          // Flatten: collect items from root and all top-level children
-          var items = [];
-          outline.forEach(function(entry) {
-            if (entry.items && entry.items.length) {
-              items = items.concat(entry.items);
-            }
-          });
-          if (!items.length) return;
-          // Resolve destinations to page numbers
-          var pending = items.map(function(item) {
-            var dest = item.dest;
-            var p = (typeof dest === 'string')
-              ? pdf.getDestination(dest).then(function(d) { return d ? pdf.getPageIndex(d[0]) : -1; })
-              : (Array.isArray(dest) && dest[0])
-                ? pdf.getPageIndex(dest[0])
-                : Promise.resolve(-1);
-            return p.then(function(pageIdx) {
-              return { title: item.title, pageNum: pageIdx + 1 }; // 1-based
-            }).catch(function() { return null; });
-          });
-          Promise.all(pending).then(function(resolved) {
-            var pills = [];
-            resolved.forEach(function(r) {
-              if (!r) return;
-              for (var i = 0; i < _bmMap.length; i++) {
-                if (_bmMap[i].re.test(r.title)) {
-                  pills.push({ label: _bmMap[i].label, pageNum: r.pageNum });
-                  break;
-                }
-              }
-            });
-            if (!pills.length) return;
+        // Bookmark pill taps: the page the crew asked for, kept until it can be shown from its top.
+        // Sprint 1b PR-3 (Q24 = C): a FlightKeys pill (headingTop a number or null; its value is not used) lands
+        // on its page top, 16 px below the row (_ofpPillTargetTop); an outline pill (headingTop undefined) on its
+        // page top, flush with the row, as before.
+        let pendingPage = null, pagesAdded = 0;
+        const scrollToPage = (n, headingTop) => {
+          const target = container.querySelector('[data-page="' + n + '"]');
+          const bar    = container.querySelector('.pb-bookmark-pills');
+          const box    = target ? target.getBoundingClientRect() : null;
+          const top = _ofpPillScrollTop(container.scrollTop, container.getBoundingClientRect().top,
+            !box ? null : headingTop === undefined ? box.top : _ofpPillTargetTop(box.top),
+            bar ? bar.offsetHeight : 0,
+            container.scrollHeight - container.clientHeight, pagesAdded >= total);
+          if (top === null) return false;
+          container.scrollTo({ top: top, behavior: 'smooth' });
+          return true;
+        };
+
+        // The pill row, at the top of the viewer: [{ label, pageNum, headingTop }] (outline pills: no headingTop).
+        // Shared by the outline pills (NavBlue) and the generated pills (FlightKeys, Sprint 1b PR-2).
+        const drawRow = function(pills) {
             // Render scrollable pill row at top of container
             var row = document.createElement('div');
             row.className = 'pb-bookmark-pills';
@@ -7324,17 +7406,10 @@ function loadOFPPanel() {
               btn.textContent = pill.label;
               btn.style.cssText = 'flex-shrink:0;padding:5px 12px;border-radius:14px;border:1.5px solid var(--tint);background:transparent;color:var(--tint);font-size:12px;font-weight:600;letter-spacing:0.03em;cursor:pointer;white-space:nowrap;font-family:inherit';
               btn.addEventListener('click', function() {
-                var target = container.querySelector('[data-page="' + pill.pageNum + '"]');
-                if (!target) return;
-                // Scroll the container directly — offsetTop is relative to offsetParent
-                // Walk up to accumulate offset if offsetParent !== container
-                var scrollY = 0;
-                var el = target;
-                while (el && el !== container) {
-                  scrollY += el.offsetTop;
-                  el = el.offsetParent;
-                }
-                container.scrollTo({ top: Math.max(0, scrollY - 52), behavior: 'smooth' });
+                if (!owns()) return;
+                // The page may not be drawn yet: the scroll then runs when renderPage adds it.
+                // A later tap replaces an earlier one that is still waiting.
+                pendingPage = scrollToPage(pill.pageNum, pill.headingTop) ? null : { n: pill.pageNum, headingTop: pill.headingTop };
                 // Highlight active pill
                 row.querySelectorAll('button').forEach(function(b) {
                   b.style.background = 'transparent';
@@ -7346,11 +7421,105 @@ function loadOFPPanel() {
               row.appendChild(btn);
             });
             container.insertBefore(row, container.firstChild);
-          });
-        }).catch(function() {}); // outline extraction non-fatal
+        };
 
+        if (fk) {
+          // Sprint 1b PR-2: FlightKeys — the generated pills (the open flight's sections, never saved), drawn now if
+          // the sections are there, else when the re-read of a saved flight brings them (_ofpRederive). No
+          // sections (no stored PDF, not yet re-read): no row. The outline is never read.
+          _ofpViewBar = function() {
+            if (!owns() || container.querySelector('.pb-bookmark-pills')) return;
+            if (Array.isArray(_ofpPills) && _ofpPills.length) drawRow(_ofpPills);
+          };
+          _ofpViewBar();
+        } else {
+          // ── PDF Bookmark Subcards (S-OFP-01) ──────────────────────────
+          // Atlas/Polar OFPs nest section bookmarks under a root entry:
+          //   outline[0] = { title: "NNF/GTI/...", items: [sections...] }
+          const _bmMap = [
+            { re: /^Flight Plan$/i,             label: 'OFP' },
+            { re: /^TLR$/i,                     label: 'TLR' },
+            { re: /Company\s*Notam/i,           label: 'INTAMS' },
+            { re: /Weather|^Wx/i,               label: 'WX/NOTAMS' },
+            { re: /Maps|Charts|Company\s*Docs/i,label: 'CHARTS' },
+          ];
+          pdf.getOutline().then(function(outline) {
+            if (!owns()) return;
+            if (!outline || !outline.length) return;
+            // Flatten: collect items from root and all top-level children
+            var items = [];
+            outline.forEach(function(entry) {
+              if (entry.items && entry.items.length) {
+                items = items.concat(entry.items);
+              }
+            });
+            if (!items.length) return;
+            // Resolve destinations to page numbers
+            var pending = items.map(function(item) {
+              var dest = item.dest;
+              var p = (typeof dest === 'string')
+                ? pdf.getDestination(dest).then(function(d) { return d ? pdf.getPageIndex(d[0]) : -1; })
+                : (Array.isArray(dest) && dest[0])
+                  ? pdf.getPageIndex(dest[0])
+                  : Promise.resolve(-1);
+              return p.then(function(pageIdx) {
+                return { title: item.title, pageNum: pageIdx + 1 }; // 1-based
+              }).catch(function() { return null; });
+            });
+            Promise.all(pending).then(function(resolved) {
+              if (!owns()) return;
+              var pills = [];
+              resolved.forEach(function(r) {
+                if (!r) return;
+                for (var i = 0; i < _bmMap.length; i++) {
+                  if (_bmMap[i].re.test(r.title)) {
+                    pills.push({ label: _bmMap[i].label, pageNum: r.pageNum });
+                    break;
+                  }
+                }
+              });
+              if (!pills.length) return;
+              drawRow(pills);
+            });
+          }).catch(function() {}); // outline extraction non-fatal
+        }
+
+        // A page now has its place in the viewer: a waiting tap may be able to scroll to it.
+        const pageAdded = (n) => {
+          pagesAdded = n;
+          if (pendingPage !== null) {
+            // A wipe or a new render since this one began: the tap belongs to a viewer that is gone.
+            if (renderSeq !== _ofpViewSeq) pendingPage = null;
+            else if (scrollToPage(pendingPage.n, pendingPage.headingTop)) pendingPage = null;
+          }
+        };
+        // A page that cannot be drawn (DEF-TBD-1a-2) keeps its place, holding one line in the style of the
+        // PDF render error. A page already in the viewer loses its canvas and label first, so nothing drawn
+        // only in part stays on screen. The other pages are drawn as usual.
+        const pageFailed = (n, wrap) => {
+          const msg = document.createElement('div');
+          msg.className = 'ofp-raw';
+          msg.style.cssText = 'color:var(--sys-red);padding:var(--sp4)';
+          msg.textContent = `Page ${n} could not be displayed.`;
+          if (wrap) {
+            while (wrap.firstChild) wrap.removeChild(wrap.firstChild);
+            wrap.appendChild(msg);
+            return;
+          }
+          wrap = document.createElement('div');
+          wrap.setAttribute('data-page', String(n));
+          wrap.style.cssText = 'position:relative;margin:0 auto 16px;max-width:100%';
+          wrap.appendChild(msg);
+          container.appendChild(wrap);
+          pageAdded(n);
+        };
+
+        // Each page leads to the next one once, whether it was drawn or failed; a superseded render
+        // requests no further page and writes nothing, not even the message.
         const renderPage = (n) => {
+          let added = null;   // this page's wrapper, once it is in the viewer
           pdf.getPage(n).then(pg => {
+            if (!owns()) return;   // superseded: no page is added and no further page is requested
             const viewerW = container.clientWidth || (window.innerWidth - 32);
             const vp0 = pg.getViewport({scale: 1});
             const vp  = pg.getViewport({scale: (viewerW / vp0.width) * dpr});
@@ -7367,24 +7536,36 @@ function loadOFPPanel() {
             lbl.style.cssText = 'position:absolute;bottom:8px;right:10px;font-size:11px;font-family:var(--font-mono);color:rgba(120,120,128,0.9);pointer-events:none;background:var(--sys-bg2);padding:2px 6px;border-radius:4px;';
             wrap.appendChild(lbl);
             container.appendChild(wrap);
-            pg.render({canvasContext: canvas.getContext('2d'), viewport: vp});
-            if (n < total) renderPage(n + 1);
+            added = wrap;
+            pageAdded(n);
+            // A browser out of canvas memory gives no context: that page fails here, before pdf.js is asked.
+            const ctx = canvas.getContext('2d');
+            if (!ctx) throw new Error('no canvas context');
+            pg.render({canvasContext: ctx, viewport: vp}).promise.catch(() => {
+              if (owns()) pageFailed(n, wrap);
+            });
+          }).catch(() => {
+            if (owns()) pageFailed(n, added);
+          }).then(() => {
+            if (owns() && n < total) renderPage(n + 1);
           });
         };
         // Defer one animation frame so the panel (display:flex applied by
         // switchFlightTab) has been laid out and container.clientWidth is valid
-        requestAnimationFrame(() => renderPage(1));
+        requestAnimationFrame(() => { if (owns()) renderPage(1); });
       }).catch(err => {
+        if (!owns()) return;
         _pdfDocProxy = null;
         if (counter) counter.textContent = '';
         container.innerHTML = `<div class="ofp-raw" style="color:var(--sys-red);padding:var(--sp4)">PDF render error: ${esc(err.message)}</div>`;
       });
     }).catch(() => {
+      if (!owns()) return;
       container.innerHTML = '';
       if (counter) counter.textContent = '';
       const pre = document.createElement('div');
       pre.className = 'ofp-raw';
-      pre.textContent = pdfRawText || 'No OFP imported yet.';
+      pre.textContent = rawText || 'No OFP imported yet.';
       container.appendChild(pre);
     });
   } else {
@@ -7392,7 +7573,7 @@ function loadOFPPanel() {
     if (counter) counter.textContent = '';
     const pre = document.createElement('div');
     pre.className = 'ofp-raw';
-    pre.textContent = pdfRawText || 'No OFP imported yet.';
+    pre.textContent = rawText || 'No OFP imported yet.';
     container.appendChild(pre);
   }
 }
@@ -7501,7 +7682,30 @@ let _rawViews     = null;
 // PDF when a flight is opened. null = none (NavBlue, not yet re-derived); { missing: true } = they cannot
 // be rebuilt (no stored PDF, pasted text: O-184).
 let _ofpTexts     = null;
+// Sprint 1b PR-2: the open FlightKeys flight's bookmark pills (_ofpBookmarkPills of the parser's sections[] and
+// volcanicAsh). Never saved: built at import from the PDF just read, re-derived from the stored PDF when a flight is
+// opened. null = none (NavBlue, pasted text, not yet re-derived, stored PDF missing).
+let _ofpPills     = null;
 let _pdfDocProxy  = null;    // active PDFDocumentProxy — nulled before each new load (M3)
+// Item 4 (D-TBD-4-4): the airports (ICAO) with a pending status-change alert. In memory for
+// this session only: not in S, not saved; a new import or a flight switch clears it.
+let _aptAlerts    = new Set();
+// D-TBD-4-7: the AIRPORT CARD ICON is red (a newer worsening than the crew's last selection of it).
+// In memory with _aptAlerts: not in S, not saved; cleared with them.
+let _aptAlertIcon = false;
+// D-TBD-4-6: per pending airport (ICAO), what its alert is about, for the display only:
+// { base: its _aptAlertSnap() entry from before the alert was raised (O-TBD-4-28 C), last: the causes
+// of its latest worsening edit, came: the NOTAM ID keys every worsening edit newly brought into effect
+// while pending (F-89, Q83 B), shown: the causes drawn }. Levels, rule kinds and NOTAM ID keys only,
+// no text. In memory with _aptAlerts: not in S, not saved; cleared with them.
+let _aptAlertCause  = new Map();
+// D-TBD-4-6 (O-TBD-4-20): the Airports pill tap cleared a red icon; the Airport card it opens scrolls
+// once to the first pending airport. In memory only.
+let _aptAlertScroll = false;
+// D-TBD-4-6 (Q67 B): per airport (ICAO), the NOTAM texts the first tap on its pending card opened, for the next
+// tap on its line to close: { texts, touched (toggled by hand), obs }. In memory only; dropped at any redraw of
+// the card and with _aptAlerts on reset.
+let _aptAlertTexts  = new Map();
 
 // Recalculate DEST ETA and all alt ETAs from current outZ
 // ── IMPORTANT: New flight = clean slate. No data carries between flights. ──
@@ -7555,7 +7759,10 @@ function resetStateForNewFlight() {
   pdfArrayBuffer = null;
   _rawViews = null;
   _ofpTexts = null;
+  _ofpPills = null;
   _pdfDocProxy = null;
+  _aptAlerts.clear(); _aptAlertCause.clear(); _aptAlertScroll = false; _aptAlertIcon = false; _aptAlertSyncTab();   // Item 4: no status-change alert carries to another flight
+  _aptAlertTextsDrop();   // D-TBD-4-6 (Q67 B)
   _fcirActive = false;
   window._flightDateISO = '';
   _tlClear();
@@ -7983,6 +8190,8 @@ function clearOFPPanel() {
   // Wipe the OFP viewer so the next loadOFPPanel() call renders fresh content.
   // Must be called whenever a new flight is loaded or a new PDF is imported.
   _pdfDocProxy = null;
+  _ofpViewSeq++;
+  _ofpViewDrop();
   const c = document.getElementById('ofpViewerContainer');
   if (c) c.innerHTML = '';
   const ctr = document.getElementById('ofpPageCounter');
@@ -8061,6 +8270,9 @@ function loadFlight(entry) {
 // processPDF() reads it (_pdfReadText) and, for a FlightKeys flight (S.rawIndex), parsed again for the
 // RAW views and (step 5f display, D107) the OFP Remarks group's Dispatch contact and RAIM texts only:
 // nothing else in S or airportData is changed. The screens are redrawn when done.
+// _loadSeq: who owns the open flight's globals. loadFlight(), processPDF() (first step, before any wait) and a
+// non-empty importManual() each take the next number; every later step of a restore, a re-read or an import
+// first checks that its number is still the current one, and otherwise writes nothing (DEF-TBD-1v-3, DEF-TBD-1w-1).
 let _loadSeq = 0;
 function _ofpRederive(buf, seq) {
   return loadPdfJs()
@@ -8071,17 +8283,28 @@ function _ofpRederive(buf, seq) {
       pdfRawText = fullText;
       pdfPages = pages;
       S.rawOFP = fullText;   // the parsers' rawOFP is the text itself (both formats)
+      // Sprint 1b PR-2: a FlightKeys package is parsed again for its bookmark pills too, also when the save
+      // predates S.rawIndex (a parse that fails there gives no pills; the rest goes on as before); a NavBlue one
+      // is not (its pills come from the PDF outline). Nothing saved changes.
+      let r = null;
+      if (S.rawIndex) r = _ofpParse(fullText, pages);
+      else if (_ofpTextIsFlightKeys(fullText)) { try { r = _ofpParse(fullText, pages); } catch (e) { r = null; } }
       if (S.rawIndex) {
-        const r = _ofpParse(fullText, pages);
         _rawViews = r && Array.isArray(r.firRaw) ? _ofpRawViews(r) : { missing: true };
         _ofpTexts = r && Array.isArray(r.firRaw) ? _ofpRemarkTexts(r, _ofpAdvisories(r)) : { missing: true };
       } else if (_ofpTextsFlagged()) _ofpTexts = { missing: true };   // O-184: nothing to rebuild them from
+      _ofpPills = r && Array.isArray(r.firRaw) ? _ofpBookmarkPills(r.sections, r.volcanicAsh) : null;
       _rerenderOpen();
+      if (_ofpPills && _ofpViewBar) _ofpViewBar();   // the open viewer's row, if it is still that flight's
     })
     .catch(() => _rawMissing(seq));
 }
 // The stored PDF is missing or cannot be read: a FlightKeys flight's RAW groups say so (O-107); so do the
 // flagged Dispatch contact and RAIM rows of the OFP Remarks group (O-184; pasted text included).
+// Sprint 1b PR-2: the stored text is a FlightKeys package (a mixed one, which no import keeps, is not).
+function _ofpTextIsFlightKeys(text) {
+  try { return _ofpDetectFormat(text) === 'flightkeys'; } catch (e) { return false; }
+}
 function _rawMissing(seq) {
   if (seq !== _loadSeq) return;
   const flagged = _ofpTextsFlagged();
@@ -8217,6 +8440,22 @@ dz.addEventListener('drop', async e => {
   }, false);
 })();
 
+// Sprint 1b PR-2 (contract 2.6, E-12 condition 1): the pdf.js 3.11.174 operators that paint an image (an image
+// XObject, an inline image or an image mask), and the check that a page holds one. The same code as
+// pageHasImage() in tools/extract/extract.js (TC-174-013 compares the two). Called only for pages with no
+// positioned text items; the page's resources are released after.
+const _PDF_IMAGE_OPS = [
+  'paintImageXObject', 'paintImageXObjectRepeat', 'paintInlineImageXObject', 'paintInlineImageXObjectGroup',
+  'paintImageMaskXObject', 'paintImageMaskXObjectGroup', 'paintImageMaskXObjectRepeat', 'paintSolidColorImageMask',
+];
+async function _pdfPageHasImage(pg) {
+  const ops = new Set(_PDF_IMAGE_OPS.map(k => pdfjsLib.OPS[k]));
+  const ol = await pg.getOperatorList();
+  const hit = ol.fnArray.some(f => ops.has(f));
+  pg.cleanup();
+  return hit;
+}
+
 // The text lines and the positioned items of every page of a pdf.js document (processPDF();
 // step 5e-2 display PR 2: also the stored PDF of a saved flight, O-107 / O-118). The loop is the
 // one tools/extract/extract.js copies.
@@ -8291,33 +8530,49 @@ async function _pdfReadText(pdf) {
         font: it.fontName,
       })),
     });
+    // Sprint 1b PR-2: the image flag, text-free pages only (the FlightKeys parser's SigWx chart pages). A check
+    // that fails leaves that page without the flag; it never fails the import or the re-read.
+    const last = pages[pages.length - 1];
+    if (!last.items.length && await _pdfPageHasImage(pg).catch(() => false)) last.hasImage = true;
   }
   return { fullText, pages };
 }
 
+// DEF-TBD-1v-3 / DEF-TBD-1w-1: an import owns the open flight (_loadSeq) from its first step, before any
+// wait. A flight opened (loadFlight) or another import started meanwhile overtakes it: it then writes
+// nothing more (no bytes, viewer wipe, text, toast, parse, save or screen change) and says nothing.
 async function processPDF(file) {
+  const seq = ++_loadSeq;
   resetStateForNewFlight();
   showToast('info', `Loading ${file.name}…`);
   try {
     await loadPdfJs();
+    if (seq !== _loadSeq) return;
     const ab = await file.arrayBuffer();
+    if (seq !== _loadSeq) return;
     pdfArrayBuffer = ab;   // keep as ArrayBuffer — slice a fresh Uint8Array each time so pdf.js can't transfer/neuter the master
     clearOFPPanel();       // wipe any previously rendered canvas pages before new PDF is loaded
     const pdf = await pdfjsLib.getDocument({data: new Uint8Array(pdfArrayBuffer.slice(0))}).promise;
+    if (seq !== _loadSeq) return;
 
     const { fullText, pages } = await _pdfReadText(pdf);
+    if (seq !== _loadSeq) return;
 
     pdfRawText = fullText;
     pdfPages = pages;
     showToast('ok', `✓ Loaded ${pdf.numPages} pages — parsing OFP…`);
     // D89: a refused package (parseOFP() false) leaves the crew on the import screen.
-    setTimeout(() => { if (parseOFP() !== false) push('screen-flight'); }, 400);
-  } catch(err) { showToast('err', 'Error: ' + err.message); }
+    setTimeout(() => {
+      if (seq !== _loadSeq) return;
+      if (parseOFP() !== false) push('screen-flight');
+    }, 400);
+  } catch(err) { if (seq === _loadSeq) showToast('err', 'Error: ' + err.message); }
 }
 
 function importManual() {
   const txt = document.getElementById('manualText').value.trim();
   if (!txt) { showToast('err', 'Please paste OFP text first.'); return; }
+  ++_loadSeq;   // DEF-TBD-1v-3: the previous flight's late restore and re-read write nothing into this one
   resetStateForNewFlight();
   pdfRawText = txt;
   pdfArrayBuffer = null;  // no PDF binary available for manual paste
@@ -8833,13 +9088,27 @@ const API = {
 return API;
 });
 /**
- * ofp-flightkeys.js — FlightKeys OFP Parser  (v1.1.1, contract v2.5)
+ * ofp-flightkeys.js — FlightKeys OFP Parser  (v1.2.0, contract v2.6)
  * ─────────────────────────────────────────────────────────────────
  * Standalone module (ADR-005 §2.1–2.4): the FlightKeys OFP parser. It reads
  * an Atlas Air / Polar Air Cargo package in the FlightKeys format and returns
  * the briefing contract — the same 57 core fields, with the same names, types
  * and meanings, as the locked NavBlue parser (FK-P), plus the Appendix B
  * extensions and findings[].
+ *
+ * v1.2.0 (Sprint 1b PR-1; Exec E-11 = A and E-12 = "A, with two conditions", 8 Dec; Q16 = C, D90) changes only
+ * sections[]: (1) every section gets one added field, headingTop — the top edge of the section's heading line on
+ * its start page as a fraction of that page's height from the top ((baseline y − item height h) / page height; the
+ * smallest over the line's printed items): the release / TLR / NAT / Jeppesen line that holds the anchor, the
+ * Company NOTAMs and HSCN heading line, the Volcanic Ash page's line, the first FIR block's name line
+ * (hazardBriefing), and for notamBriefing and weatherBriefing the first airport block's ICAO badge (the large item
+ * on its APT line, in its column); 0 for wxCharts; null for pacots (no landing) and for a heading not found on the
+ * start page (no finding is added). (2) A new section id wxCharts ("SigWx Charts", anchor null, headingTop 0): one
+ * per contiguous run of pages that have no positioned text items AND carry the new optional input flag
+ * hasImage: true (the page's drawing operations include at least one image; tools/extract, contract 2.6, addendum 7).
+ * A page without hasImage === true is never WX Charts, so an input without the flag gets v1.1.1's sections plus
+ * headingTop. Every other output, findings included, is byte-identical to v1.1.1. Not built into index.html:
+ * rules/ofp-flightkeys-next until the integration PR (D90, D96).
  *
  * v1.1.1 (DEF-013 patch; Exec rulings R1–R5, R2a–R2e, R4 as amended and O-C, O-D, 23 Nov) changes only
  * dispatchContact: R1 only the OFP Remarks decide it — the cover-page notice and the Company NOTAM sentences
@@ -8923,13 +9192,16 @@ return API;
  *
  * INPUT  parseFlightKeys(input, options)
  *   input   { text, pages:[{ page, width, height, items:[{ str, x, y, w, h,
- *             font, order }] }] } — exactly what the app's extractor produces
+ *             font, order }], hasImage? }] } — exactly what the app's extractor produces
  *             (tools/extract: the fixtures' text/ and items/ files). Mapping
  *             from an extractor items file: page = pages[i].n; width/height
  *             as stored; each item's str/x/y/w/h/font as stored (y measured
  *             from the TOP of the page); order = the item's index in its
- *             page's items array (pdf.js source order). inputFromExtractor()
- *             does exactly this.
+ *             page's items array (pdf.js source order); hasImage (v1.2.0,
+ *             contract 2.6, optional) copied when it is a boolean: true = the
+ *             page's drawing operations include at least one image (the
+ *             extractor writes it only on pages with no text items).
+ *             inputFromExtractor() does exactly this.
  *   options { icaoFpl, aircraftProfile, notamRules, parseNatTrack } — the
  *             shared modules, passed in. parseNatTrack is the NAT ruleset's
  *             parseNatTrack (rules/nat-rules-next v1.2.0, D77), called once per
@@ -8970,7 +9242,7 @@ return API;
 
 const RULESET_TYPE     = 'ofp';
 const OFP_FORMAT       = 'flightkeys';
-const RULESET_VERSION  = '1.1.1';
+const RULESET_VERSION  = '1.2.0';
 const SCHEMA_VERSION   = 2;
 // Contract v2.0 (ADR-005 Appendix A + B) plus the extension fields of the
 // Appendix B addenda: specialQualification, swa (Exec SME answers 13 Nov,
@@ -8979,9 +9251,10 @@ const SCHEMA_VERSION   = 2;
 // notamItems, notamsRaw (D64), briefing (SME-1) and weatherRaw (D65) (contract 2.3, addendum 3);
 // the top-level extensions firNotams, firRaw (D64, O-41), natMessages (O-43), hazards (O-45)
 // and dispatchContact (O-46) (contract 2.4, addendum 4); the top-level extension volcanicAsh (O-169)
-// and dispatchContact.company / .remark (O-175) (contract 2.5, addendum 5); v1.1.1: dispatchContact = { remark } only (DEF-013).
+// and dispatchContact.company / .remark (O-175) (contract 2.5, addendum 5); v1.1.1: dispatchContact = { remark } only (DEF-013);
+// the input flag pages[].hasImage, the sections[] field headingTop and the section id wxCharts (contract 2.6, addendum 7; E-11 A).
 // Adding fields is a minor contract version (ADR-005 §2.4).
-const CONTRACT_VERSION = '2.5';
+const CONTRACT_VERSION = '2.6';
 const RULESET_SOURCE   = 'FlightKeys OFP issued by Atlas Air / Polar Air Cargo dispatch (release, ICAO FPL and briefing package); field map SPRINT-OFP-FlightKeysMigration v1.1; ICAO Doc 4444 App 2/3 through icao-fpl';
 
 // ═══════════════════════════════════════════════════════════════
@@ -9354,11 +9627,16 @@ function _hhmmToMins(s) {
 }
 
 // Input mapping from the extractor's files (tools/extract) to the API input.
+// v1.2.0 (contract 2.6): the page's hasImage flag is copied when it is a boolean, else left out.
 function inputFromExtractor(rawText, itemsDoc) {
-  const pages = (itemsDoc && Array.isArray(itemsDoc.pages) ? itemsDoc.pages : []).map(p => ({
-    page: p.n, width: p.width, height: p.height,
-    items: (p.items || []).map((it, i) => ({ str: it.str, x: it.x, y: it.y, w: it.w, h: it.h, font: it.font, order: i })),
-  }));
+  const pages = (itemsDoc && Array.isArray(itemsDoc.pages) ? itemsDoc.pages : []).map(p => {
+    const pg = {
+      page: p.n, width: p.width, height: p.height,
+      items: (p.items || []).map((it, i) => ({ str: it.str, x: it.x, y: it.y, w: it.w, h: it.h, font: it.font, order: i })),
+    };
+    if (typeof p.hasImage === 'boolean') pg.hasImage = p.hasImage;
+    return pg;
+  });
   return { text: rawText, pages };
 }
 
@@ -11787,27 +12065,36 @@ function _readNat(ctx) {
 }
 
 // Rows 37, 38 (ADR-005 §2.6): sections[] from content — { id, title, startPage,
-// endPage, anchor } with absolute PDF pages. The anchor is text printed on the
+// endPage, anchor, headingTop } with absolute PDF pages. The anchor is text printed on the
 // start page. The release: the first copy only (§2.6.3; the copies are reported
 // under 'release'). Bookmark names and order are confirmed by the Exec in the app
 // (§2.6.5); here the sections are in page order.
+// v1.2.0 (E-11 A, contract 2.6): headingTop — where the heading sits on the start page
+// (_headingTop, _badgeTop), 0 for wxCharts, null for pacots and for a heading not found
+// (no finding); wxCharts — the SigWx chart pages (_chartRuns, Q16 C).
 function _readSections(ctx) {
   const secs = [];
-  const sec = (id, title, startPage, endPage, anchor) => secs.push({ id, title, startPage, endPage, anchor });
-  if (ctx.rel) sec('ofp', 'OFP', ctx.rel.pages[0].pdfPage, ctx.rel.pages[ctx.rel.pages.length - 1].pdfPage, 'OPERATIONAL FLIGHT PLAN');
+  const sec = (id, title, startPage, endPage, anchor, headingTop) => secs.push({ id, title, startPage, endPage, anchor, headingTop });
+  if (ctx.rel) {
+    const p = ctx.rel.pages[0].pdfPage;
+    sec('ofp', 'OFP', p, ctx.rel.pages[ctx.rel.pages.length - 1].pdfPage, 'OPERATIONAL FLIGHT PLAN', _headingTop(ctx, p, 'OPERATIONAL FLIGHT PLAN'));
+  }
   for (const d of ctx.briefDocs || []) {
-    if (d.kind === 'HSCN') sec('hscn', 'High Severity Company NOTAMs', d.first, d.last, 'HIGH SEVERITY COMPANY NOTAMS');
+    if (d.kind === 'HSCN') sec('hscn', 'High Severity Company NOTAMs', d.first, d.last, 'HIGH SEVERITY COMPANY NOTAMS', _lineTopOf(ctx, d.lines[0], d.first));
     else if (d.kind === 'NOTAM') {
       const b = d.blocks || { airports: [] };
       const nb = b.airports.length ? b.airports[0].firstLine.page : null;
-      if (PATTERNS.BR_CN_HEAD.test(d.lines[0].text.trim())) sec('companyNotams', 'Company NOTAMs', d.first, nb || d.last, 'COMPANY NOTAMS');
-      if (nb) sec('notamBriefing', 'NOTAM Briefing', nb, d.last, 'APT' + b.airports[0].hdr.icao);
+      if (PATTERNS.BR_CN_HEAD.test(d.lines[0].text.trim())) sec('companyNotams', 'Company NOTAMs', d.first, nb || d.last, 'COMPANY NOTAMS', _lineTopOf(ctx, d.lines[0], d.first));
+      if (nb) sec('notamBriefing', 'NOTAM Briefing', nb, d.last, 'APT' + b.airports[0].hdr.icao, _badgeTop(ctx, b.airports[0], nb));
     } else if (d.kind === 'WX') {
       const b = d.blocks || { airports: [] };
       const hz = b.fir ? b.fir.line.page : null;
-      if (b.airports.length) sec('weatherBriefing', 'Weather Briefing', b.airports[0].firstLine.page, hz || d.last, 'APT' + b.airports[0].hdr.icao);
-      if (hz) sec('hazardBriefing', 'Hazard Briefing', hz, d.last, b.fir.line.text.trim());   // the first FIR block's name line
-    } else if (d.kind === 'VA') sec('va', 'Volcanic Ash Advisories', d.first, d.last, 'VOLCANIC ASH');
+      if (b.airports.length) {
+        const p = b.airports[0].firstLine.page;
+        sec('weatherBriefing', 'Weather Briefing', p, hz || d.last, 'APT' + b.airports[0].hdr.icao, _badgeTop(ctx, b.airports[0], p));
+      }
+      if (hz) sec('hazardBriefing', 'Hazard Briefing', hz, d.last, b.fir.line.text.trim(), _lineTopOf(ctx, b.fir.line, hz));   // the first FIR block's name line
+    } else if (d.kind === 'VA') sec('va', 'Volcanic Ash Advisories', d.first, d.last, 'VOLCANIC ASH', _lineTopOf(ctx, d.lines.find(l => l.page === d.first && PATTERNS.BR_VA_TEXT.test(l.text)), d.first));
   }
   // Text pages identified by their first line: NAT track message, charts (Jeppesen
   // attachments), TLR (first copy, as _tlrLines reads it).
@@ -11819,7 +12106,8 @@ function _readSections(ctx) {
       if (hit && s === null) s = i;
       if ((!hit || i === ctx.textPages.length - 1) && s !== null) {
         const e = hit ? i : i - 1;
-        sec(id, title, s + 1, e + 1, re.exec(ctx.textPages[s][0])[0]);
+        const anchor = re.exec(ctx.textPages[s][0])[0];
+        sec(id, title, s + 1, e + 1, anchor, _headingTop(ctx, s + 1, anchor));
         s = null;
       }
     });
@@ -11830,6 +12118,7 @@ function _readSections(ctx) {
   // day's tracks, i.e. PACOTS items printed one after the other in one FIR block
   // with the same validity end (e.g. "… - 2026-Nov-04 21:00"). The anchor is the
   // set's first NOTAM ID. No track object (natTrack stays as read).
+  // v1.2.0: headingTop null (no landing: PACOTS stay under the NOTAMs, Q18).
   let nPac = 0, nSets = 0;
   const endOf = t => { const m = /\d{4}-[A-Za-z]{3}-\d{1,2} \d{1,2}:\d{2}\s*-\s*(\d{4}-[A-Za-z]{3}-\d{1,2} \d{1,2}:\d{2}|UFN\S*)/.exec(t.split('\n')[0]); return m ? m[1] : null; };
   for (const b of ctx.ext.firNotams || []) {
@@ -11841,7 +12130,7 @@ function _readSections(ctx) {
       const first = it.source[0].page, last = it.source[it.source.length - 1].page;
       const k = endOf(it.text);
       if (set && k && k === set.k) { set.sec.endPage = Math.max(set.sec.endPage, last); continue; }
-      sec('pacots', 'PACOTS Tracks', first, last, it.id || 'PACOTS TRACKS');
+      sec('pacots', 'PACOTS Tracks', first, last, it.id || 'PACOTS TRACKS', null);
       set = { k, sec: secs[secs.length - 1] };
       nSets++;
     }
@@ -11849,9 +12138,101 @@ function _readSections(ctx) {
   if (nPac) ctx.add('INFO', 'sections', `${nPac} PACOTS track item(s) in ${nSets} set(s) in the NOTAM Briefing: a PACOTS section each; no NAT track object`);
   runs(PATTERNS.SEC_CHART_PAGE, 'charts', 'Charts');
   const tlr = _tlrPages(ctx);
-  if (tlr) sec('tlr', 'Takeoff/Landing Report', tlr[0], tlr[1], 'TAKEOFF AND LANDING REPORT');
+  if (tlr) sec('tlr', 'Takeoff/Landing Report', tlr[0], tlr[1], 'TAKEOFF AND LANDING REPORT', _headingTop(ctx, tlr[0], 'TAKEOFF AND LANDING REPORT'));
+  // v1.2.0 (Q16 C): WX Charts — one section per contiguous run of chart pages; no
+  // heading line on an image page, so the landing is the page top (headingTop 0).
+  for (const [a, z] of _chartRuns(ctx)) sec('wxCharts', 'SigWx Charts', a, z, null, 0);
   secs.sort((a, b) => a.startPage - b.startPage || a.endPage - b.endPage);
   ctx.ext.sections = secs;
+}
+
+// v1.2.0 (Q16 C, E-12): a SigWx chart page is a page with NO positioned text items whose
+// input flag hasImage is exactly true (its drawing operations include at least one image;
+// contract 2.6). A page without the flag — an older caller, the app's reader before the
+// integration PR — is never a chart page. Known limit: any other image-only page is taken
+// for charts (none on the 26 fixtures). Returns [first, last] PDF pages per run of
+// consecutive chart pages, in page order.
+function _chartRuns(ctx) {
+  const pages = (ctx.pagesIn || []).filter(p => p && typeof p.page === 'number' && p.hasImage === true && Array.isArray(p.items) && p.items.length === 0)
+    .map(p => p.page).sort((a, b) => a - b);
+  const out = [];
+  for (const n of pages) {
+    const r = out[out.length - 1];
+    if (r && n === r[1] + 1) r[1] = n; else out.push([n, n]);
+  }
+  return out;
+}
+
+// v1.2.0 (E-11 A): the lines of one input page with their items — printed items only (a
+// blank item is ignored), grouped by column (briefing pages: the briefing reader's bands,
+// header, left, right, footer, as _briefPage; text pages: one column across the page), then
+// by baseline (within BRIEF.Y_TOL of the line's first item, top to bottom, as _briefLines).
+// Each line: { col, y, items }.
+function _headingLines(pg, twoCol) {
+  const bands = { H: [], L: [], R: [], F: [], P: [] };
+  const mid = (pg.width || 841.89) / 2;
+  for (const it of pg.items || []) {
+    if (!it || typeof it.str !== 'string' || !it.str.trim() || typeof it.x !== 'number' || typeof it.y !== 'number') continue;
+    bands[!twoCol ? 'P' : it.y < BRIEF.HEADER_MAX_Y ? 'H' : it.y > BRIEF.FOOTER_MIN_Y ? 'F' : it.x < mid ? 'L' : 'R'].push(it);
+  }
+  const out = [];
+  for (const col of twoCol ? ['H', 'L', 'R', 'F'] : ['P']) {
+    const rows = [];
+    for (const it of bands[col].slice().sort((a, b) => a.y - b.y || a.x - b.x)) {
+      const r = rows.length ? rows[rows.length - 1] : null;
+      if (r && Math.abs(it.y - r.y) <= BRIEF.Y_TOL) r.items.push(it); else rows.push({ col, y: it.y, items: [it] });
+    }
+    out.push(...rows);
+  }
+  return out;
+}
+
+// v1.2.0: the top edge of some items of a page as a fraction of the page height from the
+// top: min(y − h) / height over the items with a numeric height. null when none has one
+// or the page height is not a positive number.
+function _topFraction(pg, items) {
+  const tops = items.filter(it => typeof it.h === 'number' && isFinite(it.h) && isFinite(it.y)).map(it => it.y - it.h);
+  if (!tops.length || !(typeof pg.height === 'number' && pg.height > 0)) return null;
+  return Math.min(...tops) / pg.height;
+}
+
+const _inputPage = (ctx, n) => (ctx.pagesIn ? ctx.pagesIn.find(p => p && p.page === n && Array.isArray(p.items)) : null) || null;
+
+// v1.2.0: headingTop on a text page (release, TLR, NAT, Jeppesen): the first line of the
+// page, top to bottom, that holds the anchor (white space ignored; the anchor may span
+// several items). null when no line holds it.
+function _headingTop(ctx, page, anchor) {
+  const pg = _inputPage(ctx, page);
+  if (!pg) return null;
+  const key = String(anchor).replace(/\s+/g, '');
+  const line = _headingLines(pg, false).find(l => l.items.slice().sort((a, b) => a.x - b.x).map(i => i.str).join('').replace(/\s+/g, '').includes(key));
+  return line ? _topFraction(pg, line.items) : null;
+}
+
+// v1.2.0: headingTop of a briefing line the reader has identified as the heading (the
+// Company NOTAMs / HSCN heading, the Volcanic Ash line, the first FIR block's name line):
+// the same line rebuilt from the items (same page, column and baseline). null when the line
+// is not on the section's start page or cannot be rebuilt.
+function _lineTopOf(ctx, line, page) {
+  if (!line || line.page !== page) return null;
+  const pg = _inputPage(ctx, page);
+  if (!pg) return null;
+  const l = _headingLines(pg, true).find(r => r.col === line.col && r.y === line.y);
+  return l ? _topFraction(pg, l.items) : null;
+}
+
+// v1.2.0 (scoping §3.1): headingTop of an airport block (NOTAM / Weather Briefing): its
+// ICAO badge — the item on the block's APT line, in the block's column, whose text is the
+// airport's ICAO code (printed large, beside the small "APT" label). null when the APT line
+// is not on the section's start page or carries no such item.
+function _badgeTop(ctx, apt, page) {
+  const a = apt.aptLine;
+  if (!a || a.page !== page) return null;
+  const pg = _inputPage(ctx, page);
+  if (!pg) return null;
+  const l = _headingLines(pg, true).find(r => r.col === a.col && r.y === a.y);
+  const badge = l ? l.items.find(it => it.str.trim() === apt.hdr.icao) : null;
+  return badge ? _topFraction(pg, [badge]) : null;
 }
 
 // The PDF pages of the first TLR copy, found exactly as _tlrLines finds them.
@@ -14282,6 +14663,8 @@ function parseOFP() {
     // O-107: the RAW views from the PDF just read; pasted text has no RAW (D95). O-180: volcanic groups open.
     _rawViews = pdfPages ? _ofpRawViews(result) : null;
     if (_rawViews) S.rawIndex = _ofpRawIndex(_rawViews, _ofpVolcanicOpen(_adv));
+    // Sprint 1b PR-2: the bookmark pills from the PDF just read (not saved); pasted text has none.
+    _ofpPills = pdfPages ? _ofpBookmarkPills(result.sections, result.volcanicAsh) : null;
   }
   if (result.zfwIncrFactor != null)
     S.zfwIncrFactor = result.zfwIncrFactor;
@@ -16702,6 +17085,10 @@ function confirmEdit() {
     val = val.toUpperCase().slice(0, _sfRule.maxLen);
     if (!_sfRule.re.test(val)) { cancelEdit(); return; }
   }
+  // Item 4 (D-TBD-4-3 / -4): a valid OUT or OFF time is compared with the airports' status
+  // just before it. An IN edit, a date entry or an entry that is not a valid time is not.
+  const _alertBefore = (_editField === 'outZ' || _editField === 'offZ') && val.length === 4 && _tlHM(val) !== null
+    ? _aptAlertSnapSafe() : null;
   S[_editField] = val;
 
   // D51: an edited OUT / OFF / IN goes on the UTC date nearest the time it
@@ -16716,6 +17103,7 @@ function confirmEdit() {
   // buildAirportCards() re-evaluates WX, NOTAMs, and curfews against the new ETAs.
   if (_editField === 'outZ' && val.length === 4) {
     recalcAllETAs();
+    if (_alertBefore) _aptAlertApply(_alertBefore, _aptAlertSnapSafe());   // Item 4: before the cards read it
     buildAirportCards();
   }
 
@@ -16725,6 +17113,7 @@ function confirmEdit() {
   // buildAirportCards() re-evaluates WX, NOTAMs, and curfews against the new ETAs.
   if (_editField === 'offZ' && val.length === 4) {
     recalcAllETAsFromOff(val);
+    if (_alertBefore) _aptAlertApply(_alertBefore, _aptAlertSnapSafe());   // Item 4: before the cards read it
     buildAirportCards();
   }
 
@@ -16761,6 +17150,156 @@ function getAllAirports() {
   return apts;
 }
 
+// ── Item 4: status-change alert (D-TBD-4-1 to -5) ───────────────────────────
+// Before a valid OUT or OFF edit and after its recalculation every airport is evaluated as
+// the cards evaluate it (evalAirport, evalCurfew; the NOTAM IDs from evalNotams called as
+// evalAirport calls it) and the two are compared. None of these is changed. Per airport only
+// levels, NOTAM IDs and weather rule kinds are kept, for the compare: no OFP, NOTAM or
+// weather text.
+const _APT_ALERT_RANK = { green: 1, yellow: 2, red: 3 };   // unknown / none: 0, never compared
+const _aptAlertRank  = l => _APT_ALERT_RANK[l] || 0;
+const _aptAlertWorst = (a, b) => (_aptAlertRank(b) > _aptAlertRank(a) ? b : a);
+
+// The rule kind of a weather row, read from the fixed label evalAirport() writes for that
+// rule (never from its values): prevailing ceiling / visibility, RVR, TEMPO and PROB40
+// ceiling or visibility, PROB30 significant weather, TS, freezing precipitation, windshear.
+function _aptWxKind(text) {
+  const t = String(text || '');
+  const g = t.match(/(TEMPO|PROB40) (CIG|VIS) </);
+  if (g) return `${g[1]} ${g[2]}`;
+  if (/ — RVR </.test(t)) return 'RVR';
+  if (/^⚠ PROB30 SIG WX$/.test(t)) return 'PROB30 SIG WX';
+  if (/^⚠ TSRA$/.test(t)) return 'TSRA';
+  if (/^⚠ FZ PRECIP$/.test(t)) return 'FZ PRECIP';
+  if (/^⚠ Windshear$/.test(t)) return 'WINDSHEAR';
+  if (/^(?:🔴|⚠)(?: INSTRUMENTS —| OPERATIONAL —)? (?:CIG|VIS) </.test(t)) return 'CIG VIS';
+  return 'OTHER';   // a row of no known kind: still compared, by its level
+}
+
+// A NOTAM's identity as the NOTAM module keys duplicates (D43): its location(s) and ID. A
+// NOTAM with no readable ID: a hash of its whitespace-normalised text (the text is not kept).
+function _aptNotamKey(raw) {
+  const h = NotamRules._fkHeader(raw);
+  if (h && !h.ambiguous && h.id) return `ID:${h.locations.join(' ')} ${h.id}`;
+  const m = raw.match(/^\s*-\s+((?:[A-Z]{4}\s+)+)([A-Z]\d{1,4}\/\d{2})(?=\s|$)/);
+  if (m) return `ID:${m[1].trim().split(/\s+/).join(' ')} ${m[2]}`;
+  const s = raw.replace(/\s+/g, ' ').trim();
+  let x = 0;
+  for (let i = 0; i < s.length; i++) x = (x * 31 + s.charCodeAt(i)) | 0;
+  return `TXT#${(x >>> 0).toString(36)}.${s.length}`;
+}
+
+// The NOTAMs in effect at an airport: evalNotams() with exactly the arguments evalAirport()
+// gives it (src/airports.html, evalAirport: the NOTAM evaluation).
+function _aptNotamEval(apt, notamText) {
+  const et   = _tlEvalTime(apt.icao, apt.role, apt.eta);
+  const role = (apt.role || 'DEST').toString().toUpperCase() === 'ORIG' ? 'ORIG' : 'DEST';
+  const nd   = _tlNotamDate(et.ms, et.min);
+  return evalNotams(_splitNotams(notamText), role, et.min, AircraftProfile.buildAcftProfile(S.acftType || ''),
+                    nd.flightISO, nd.depMin, AircraftProfile.getWingspan);
+}
+
+// Every airport now: { ICAO: { wx, notam, curfew, wxKinds: { kind: level }, notamIds: { id: level } } }.
+// wx = the worst of the card's weather rows, notam = the NOTAM module's worst, curfew = evalCurfew();
+// 'none' where the airport has no such text. Items are kept only at yellow or red.
+function _aptAlertSnap() {
+  const snap = {};
+  getAllAirports().forEach(apt => {
+    const data = airportData[apt.icao] || { notams: '', weather: '' };
+    const st = evalAirport(apt.icao, apt.eta, data.notams, data.weather, apt.wxWindow, apt.role, S.acftType);
+    const s = { wx: 'none', notam: 'none', curfew: evalCurfew(apt.icao, apt.eta, apt.role).color, wxKinds: {}, notamIds: {} };
+    (st.wxIssues || []).forEach(i => {
+      s.wx = _aptAlertWorst(s.wx, i.level);
+      if (_aptAlertRank(i.level) < 2) return;
+      const k = _aptWxKind(i.text);
+      s.wxKinds[k] = _aptAlertWorst(s.wxKinds[k], i.level);
+    });
+    if (data.notams && data.notams.trim()) {
+      const r = _aptNotamEval(apt, data.notams);
+      s.notam = r.worst;
+      r.issues.forEach(i => {
+        if (!i.notamRaw || _aptAlertRank(i.level) < 2) return;
+        const k = _aptNotamKey(i.notamRaw);
+        s.notamIds[k] = _aptAlertWorst(s.notamIds[k], i.level);
+      });
+    }
+    snap[apt.icao] = s;
+  });
+  return snap;
+}
+// The compare must never cost the crew the edit itself: taken before S is written, it
+// returns null (no compare) if the evaluation cannot be read.
+function _aptAlertSnapSafe() {
+  try { return _aptAlertSnap(); } catch (e) { return null; }
+}
+
+// One airport, before → after: 'worse' when a part's level rose (WX, NOTAM, curfew; unknown /
+// none never compared) or a NOTAM (by ID) or weather condition (by rule kind) is in effect that
+// was not, or at a higher level. Otherwise 'better' when a part's level fell or an item dropped
+// out of effect. Otherwise 'same' (an item whose level only fell is not new). Worse wins.
+function _aptAlertDiff(b, a) {
+  if (!b || !a) return 'same';
+  let worse = false, better = false;
+  ['wx', 'notam', 'curfew'].forEach(p => {
+    const rb = _aptAlertRank(b[p]), ra = _aptAlertRank(a[p]);
+    if (!rb || !ra) return;
+    if (ra > rb) worse = true; else if (ra < rb) better = true;
+  });
+  ['wxKinds', 'notamIds'].forEach(k => {
+    const B = b[k] || {}, A = a[k] || {};
+    Object.keys(A).forEach(id => { if (_aptAlertRank(A[id]) > _aptAlertRank(B[id])) worse = true; });
+    Object.keys(B).forEach(id => { if (!(id in A)) better = true; });
+  });
+  return worse ? 'worse' : better ? 'better' : 'same';
+}
+
+// D-TBD-4-6: what got worse from b to a, by the rules of _aptAlertDiff: wx when the weather part's
+// level rose or a weather rule kind is new or higher (never a word in a NOTAM, F-62); curfew when its
+// level rose; keys: the NOTAMs (ID keys, D43) new or higher. Levels and keys only.
+function _aptAlertCauses(b, a) {
+  const c = { wx: false, curfew: false, keys: [] };
+  if (!b || !a) return c;
+  const rose = p => { const rb = _aptAlertRank(b[p]), ra = _aptAlertRank(a[p]); return !!rb && !!ra && ra > rb; };
+  const up = k => Object.keys(a[k] || {}).filter(id => _aptAlertRank(a[k][id]) > _aptAlertRank((b[k] || {})[id]));
+  c.wx = rose('wx') || up('wxKinds').length > 0;
+  c.curfew = rose('curfew');
+  c.keys = up('notamIds');
+  return c;
+}
+
+// A worse airport gets an alert (again, if it was opened) and turns the AIRPORT CARD ICON red
+// (again, if it was selected: D-TBD-4-7); an improved one loses its pending alert; an unchanged
+// one keeps what it had (D-TBD-4-4).
+// D-TBD-4-6 (O-TBD-4-28 C, falling back to A): a pending airport keeps the status from before its
+// alert was raised (a later worsening does not replace it); after every edit its NOTAM causes are the
+// current status against that, or, when that finds none, those of its latest worsening edit.
+// F-89 / F-90 (Q83 = O-TBD-4-34 B): while pending it also keeps every NOTAM a worsening edit newly
+// brought into effect (came: not in effect before that edit), and shows those still in effect after
+// each edit; its words are those of the current status and of its latest worsening edit.
+function _aptAlertApply(before, after) {
+  if (!before || !after) return;
+  Object.keys(after).forEach(icao => {
+    const d = _aptAlertDiff(before[icao], after[icao]);
+    if (d === 'worse') {
+      const was = _aptAlerts.has(icao) && _aptAlertCause.get(icao);
+      const last = _aptAlertCauses(before[icao], after[icao]);
+      const came = last.keys.filter(k => !(k in ((before[icao] || {}).notamIds || {})));
+      _aptAlertCause.set(icao, { base: was ? was.base : before[icao], last, came: [...new Set([...((was && was.came) || []), ...came])] });
+      _aptAlerts.add(icao); _aptAlertIcon = true;
+    }
+    else if (d === 'better') { _aptAlerts.delete(icao); _aptAlertCause.delete(icao); }
+    const p = _aptAlerts.has(icao) && _aptAlertCause.get(icao);
+    if (p) {
+      const now = _aptAlertCauses(p.base, after[icao]);
+      const keys = now.wx || now.curfew || now.keys.length ? now.keys : p.last.keys;
+      const inEffect = (after[icao] && after[icao].notamIds) || {};
+      p.shown = { wx: now.wx || p.last.wx, curfew: now.curfew || p.last.curfew,
+                  keys: [...new Set([...keys, ...p.came.filter(k => k in inEffect)])] };
+    }
+  });
+  _aptAlertSyncTab();
+}
+
 // ── NOTAM group toggle handlers ───────────────────────────────────────────
 // Called with onclick="toggleNotamGroup(this)" from the group header element.
 function toggleNotamGroup(hdrEl) {
@@ -16788,9 +17327,13 @@ function toggleNotamItem(hdrEl) {
 // Renders rwyGroups Map (from evalNotams) as collapsible runway/taxiway rows.
 // Each group collapses to show individual NOTAM items.
 // Each item collapses to show raw NOTAM text.
-function renderNotamGroups(rwyGroups) {
+// D-TBD-4-6 (O-TBD-4-24 N1): cause = the ID keys of a pending alert's cause NOTAMs (a Set) or none:
+// a cause row's raw text, its sub-group and its group are drawn open; everything else as before.
+function renderNotamGroups(rwyGroups, cause) {
   if (!rwyGroups || !rwyGroups.size) return '';
   const CHEV = `<svg class="notam-chev" viewBox="0 0 9 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M1 1l6.5 6L1 13"/></svg>`;
+  const CHEV_OPEN = CHEV.replace('class="notam-chev"', 'class="notam-chev open"');
+  const _isCause = item => !!(cause && cause.size && item.notamRaw && cause.has(_aptNotamKey(item.notamRaw)));
 
   // ── Sub-category classifier (runway groups only) ──────────────────────
   // Uses item label/rowLabel to bucket each NOTAM into a display category.
@@ -16830,13 +17373,14 @@ function renderNotamGroups(rwyGroups) {
     const ic  = item.level === 'red' ? 'r' : 'y';
     const lbl = esc(item.rowLabel || item.label || '');
     const raw = (item.notamRaw || '').trim();
+    const open = _isCause(item);
     let h = `<div class="notam-item"${extraStyle ? ` style="${extraStyle}"` : ''}>`;
     h += `<div class="notam-item-hdr" onclick="toggleNotamItem(this)">`;
     h += `<span class="notam-dot ${ic}"></span>`;
     h += `<span class="notam-item-label">${lbl}</span>`;
-    if (raw) h += CHEV;
+    if (raw) h += open ? CHEV_OPEN : CHEV;
     h += `</div>`;
-    if (raw) h += `<pre class="notam-raw-text" hidden>${esc(raw)}</pre>`;
+    if (raw) h += `<pre class="notam-raw-text"${open ? '' : ' hidden'}>${esc(raw)}</pre>`;
     h += `</div>`;
     return h;
   }
@@ -16859,13 +17403,14 @@ function renderNotamGroups(rwyGroups) {
     const dotCls = worst === 'red' ? 'r' : 'y';
     if (items.length === 1) return _renderItem(items[0]);
     // Multi-item: collapsible sub-group, indented body
+    const open = items.some(_isCause);
     let h = `<div class="notam-item">`;
     h += `<div class="notam-item-hdr" onclick="toggleNotamItem(this)">`;
     h += `<span class="notam-dot ${dotCls}"></span>`;
     h += `<span class="notam-item-label" style="font-weight:600">${esc(SUB_LABELS[cat])} (${items.length})</span>`;
-    h += CHEV;
+    h += open ? CHEV_OPEN : CHEV;
     h += `</div>`;
-    h += `<div hidden style="padding-left:14px">`;
+    h += `<div${open ? '' : ' hidden'} style="padding-left:14px">`;
     items.forEach(item => { h += _renderItem(item); });
     h += `</div>`;
     h += `</div>`;
@@ -16882,13 +17427,14 @@ function renderNotamGroups(rwyGroups) {
 
     const grpWorst = opItems.reduce((w, i) => (_RANK[i.level] > _RANK[w]) ? i.level : w, 'green');
     const dotCls   = grpWorst === 'red' ? 'r' : 'y';
+    const open     = opItems.some(_isCause);
 
     // ── Taxiway group — flat collapsible (unchanged) ──────────────────
     if (grp.groupType === 'taxiway') {
       h += `<div class="notam-group"><div class="notam-group-hdr" onclick="toggleNotamGroup(this)">`;
       h += `<span class="notam-dot y"></span>`;
-      h += `<span class="notam-group-label">Taxiway NOTAMs</span>${CHEV}</div>`;
-      h += `<div class="notam-group-body" hidden>`;
+      h += `<span class="notam-group-label">Taxiway NOTAMs</span>${open ? CHEV_OPEN : CHEV}</div>`;
+      h += `<div class="notam-group-body"${open ? '' : ' hidden'}>`;
       opItems.forEach(item => { h += _renderItem(item); });
       h += `</div></div>`;
       continue;
@@ -16901,8 +17447,8 @@ function renderNotamGroups(rwyGroups) {
       } else {
         h += `<div class="notam-group"><div class="notam-group-hdr" onclick="toggleNotamGroup(this)">`;
         h += `<span class="notam-dot ${dotCls}"></span>`;
-        h += `<span class="notam-group-label">General NOTAMs</span>${CHEV}</div>`;
-        h += `<div class="notam-group-body" hidden>`;
+        h += `<span class="notam-group-label">General NOTAMs</span>${open ? CHEV_OPEN : CHEV}</div>`;
+        h += `<div class="notam-group-body"${open ? '' : ' hidden'}>`;
         opItems.forEach(item => { h += _renderItem(item); });
         h += `</div></div>`;
       }
@@ -16920,9 +17466,9 @@ function renderNotamGroups(rwyGroups) {
     h += `<div class="notam-group">`;
     h += `<div class="notam-group-hdr" onclick="toggleNotamGroup(this)">`;
     h += `<span class="notam-dot ${dotCls}"></span>`;
-    h += `<span class="notam-group-label">${esc(rwyLabel)}</span>${CHEV}`;
+    h += `<span class="notam-group-label">${esc(rwyLabel)}</span>${open ? CHEV_OPEN : CHEV}`;
     h += `</div>`;
-    h += `<div class="notam-group-body" hidden>`;
+    h += `<div class="notam-group-body"${open ? '' : ' hidden'}>`;
 
     // Render each sub-category in priority order
     for (const cat of ['CLOSED', 'TKOF_MIN', 'APPROACH', 'LIGHTING', 'PROCEDURE', 'OTHER']) {
@@ -16943,7 +17489,11 @@ function renderNotamGroups(rwyGroups) {
 //   3. NOTAM groups — collapsible runway/taxiway structure from rwyGroups
 //   4. SIDs group   — ORIG card only: collapsible, start expanded, LAST
 //   5. Green fallback if none of the above has any operational issues
-function renderAptIssues(status) {
+// D-TBD-4-6: cause = a pending alert's cause (_aptAlertView: keys, rows) or none. Its NOTAMs are drawn
+// open (renderNotamGroups); a cause NOTAM with no row of its own is drawn as a row in General NOTAMs
+// while the alert is pending (O-TBD-4-27 U3).
+function renderAptIssues(status, cause) {
+  const keys = cause ? cause.keys : null;
   // Chevrons: group-level starts expanded (.open); item-level starts collapsed
   const CHEV_OPEN = `<svg class="notam-chev open" viewBox="0 0 9 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M1 1l6.5 6L1 13"/></svg>`;
   const CHEV      = `<svg class="notam-chev" viewBox="0 0 9 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M1 1l6.5 6L1 13"/></svg>`;
@@ -16953,13 +17503,14 @@ function renderAptIssues(status) {
     const ic  = item.level === 'red' ? 'r' : 'y';
     const lbl = esc(item.rowLabel || item.label || '');
     const raw = (item.notamRaw || '').trim();
+    const open = !!(raw && keys && keys.has(_aptNotamKey(item.notamRaw)));
     let ih = `<div class="notam-item">`;
     ih += `<div class="notam-item-hdr" onclick="toggleNotamItem(this)">`;
     ih += `<span class="notam-dot ${ic}"></span>`;
     ih += `<span class="notam-item-label">${lbl}</span>`;
-    if (raw) ih += CHEV;
+    if (raw) ih += open ? CHEV_OPEN : CHEV;
     ih += `</div>`;
-    if (raw) ih += `<pre class="notam-raw-text" hidden>${esc(raw)}</pre>`;
+    if (raw) ih += `<pre class="notam-raw-text"${open ? '' : ' hidden'}>${esc(raw)}</pre>`;
     ih += `</div>`;
     return ih;
   }
@@ -16992,7 +17543,7 @@ function renderAptIssues(status) {
   // 3a. Runway groups only — renders before SIDs
   if (status.rwyGroups && status.rwyGroups.size) {
     const rwMap  = new Map([...status.rwyGroups].filter(([, g]) => g.groupType === 'runway'));
-    const ng = renderNotamGroups(rwMap);
+    const ng = renderNotamGroups(rwMap, keys);
     if (ng) h += ng;
   }
 
@@ -17002,9 +17553,14 @@ function renderAptIssues(status) {
   if (sidIssues.length) h += _renderSidStarGroup('SIDs', sidIssues);
 
   // 3b. Non-runway groups (taxiways, general) — renders after SIDs
-  if (status.rwyGroups && status.rwyGroups.size) {
-    const restMap = new Map([...status.rwyGroups].filter(([, g]) => g.groupType !== 'runway'));
-    const ng = renderNotamGroups(restMap);
+  const u3 = cause && cause.rows.length ? cause.rows : null;
+  if ((status.rwyGroups && status.rwyGroups.size) || u3) {
+    const restMap = new Map([...(status.rwyGroups || [])].filter(([, g]) => g.groupType !== 'runway'));
+    if (u3) {   // D-TBD-4-6 (O-TBD-4-27 U3): the existing General group, or a new one, as the module would key it
+      const g = restMap.get('GENERAL');
+      restMap.set('GENERAL', { rwy: null, groupType: 'general', label: '', ...(g || {}), items: [...(g ? g.items : []), ...u3] });
+    }
+    const ng = renderNotamGroups(restMap, keys);
     if (ng) h += ng;
   }
 
@@ -17195,6 +17751,7 @@ function renderAptRaw(icao) {
 }
 
 function buildAirportCards() {
+  _aptAlertTextsDrop();   // D-TBD-4-6 (Q67 B): a redraw leaves no alert text to close
   const grid = document.getElementById('airportGrid');
   const empty = document.getElementById('emptyAirports');
   const apts = getAllAirports();
@@ -17230,6 +17787,7 @@ function buildAirportCards() {
 
     // ── Curfew evaluation for this airport ──
     const cf = evalCurfew(apt.icao, apt.eta, apt.role);
+    const cause = _aptAlertView(apt, data, status), causeLbl = _aptAlertLabel(cause, status, cf.color);   // D-TBD-4-6
     const hasCurfew = cf.color !== 'none';
     const curfewColor = { green:'var(--sys-green)', yellow:'var(--sys-yellow)', red:'var(--sys-red)' }[cf.color] || '';
     const curfewLabel = cf.color === 'red'   ? 'CURFEW' :
@@ -17252,7 +17810,7 @@ function buildAirportCards() {
       <div class="apt-card-header" onclick="toggleAptInputs('${apt.icao}')" aria-expanded="false" role="button">
         <div class="apt-status-indicator" style="background:${dotColor}"></div>
         <div class="apt-card-titles">
-          <div class="apt-card-icao">${apt.icao}</div>
+          ${causeLbl ? '<div style="display:flex;align-items:baseline">' : ''}<div class="${['apt-card-icao', _aptAlertMark(apt.icao, status.color, cf.color)].filter(Boolean).join(' ')}">${apt.icao}</div>${causeLbl ? `<span>${causeLbl}</span></div>` : ''}
           <div class="apt-card-role">${apt.role}</div>
         </div>
         <div class="apt-eta-block">
@@ -17264,7 +17822,7 @@ function buildAirportCards() {
         <svg class="cell-chevron" viewBox="0 0 9 14" aria-hidden="true" style="transform:rotate(90deg)"><path d="M1 1l6.5 6L1 13"/></svg>
       </div>
       <div class="apt-issues-list" id="api-${apt.icao}">
-        ${renderAptIssues(status)}
+        ${renderAptIssues(status, cause)}
       </div>
       ${hasCurfew ? `
       <div class="apt-curfew-row" onclick="showCurfewDetail('${apt.icao}')" role="button" aria-label="Curfew detail for ${apt.icao}" style="border-top:0.5px solid var(--sep)">
@@ -17324,7 +17882,9 @@ function toggleAptInputs(icao) {   // O-156 / O-161: the display groups and sub-
   const card = document.getElementById(`apc-${icao}`), hdr = card.querySelector('.apt-card-header');
   const open = hdr.getAttribute('aria-expanded') !== 'true';
   hdr.setAttribute('aria-expanded', open ? 'true' : 'false');
-  _aptToggleAll(card, open); _aptTogglePaste(document.getElementById(`api-in-${icao}`));
+  if (open && _aptAlerts.has(icao)) { _aptAlertShowCause(icao); _aptAlertTextsKeep(icao); }   // D-TBD-4-6: a pending card's first tap opens only its cause
+  else { if (!open) _aptAlertTextsClose(icao); _aptToggleAll(card, open); }   // Q67 B: the next tap also closes the texts that tap opened
+  _aptTogglePaste(document.getElementById(`api-in-${icao}`)); if (open) _aptAlertOpen(icao);   // Item 4: opening clears its alert
 }
 
 function updateApt(icao, field, value) {
@@ -17335,18 +17895,19 @@ function updateApt(icao, field, value) {
 }
 
 function refreshAptCard(icao) {
+  _aptAlertTextsDrop(icao);   // D-TBD-4-6 (Q67 B): the issues list is drawn afresh
   const card = document.getElementById(`apc-${icao}`); if (!card) return;
   const apt = getAllAirports().find(a=>a.icao===icao); if (!apt) return;
   const data = airportData[icao]||{notams:'',weather:''};
-  const status = evalAirport(icao, apt.eta, data.notams, data.weather, null, apt && apt.role, S.acftType);
+  const status = evalAirport(icao, apt.eta, data.notams, data.weather, apt.wxWindow, apt && apt.role, S.acftType);   // DEF-TBD-4-1: the OFP weather window, as built
   const sc = {green:'g',yellow:'y',red:'r',unknown:'u'}[status.color];
   const sl = {green:'CLEAR',yellow:'REVIEW',red:'ALERT',unknown:'NO DATA'}[status.color];
   const dotColor={green:'var(--sys-green)',yellow:'var(--sys-yellow)',red:'var(--sys-red)',unknown:'var(--label3)'}[status.color];
   card.querySelector('.apt-status-indicator').style.background = dotColor;
-  const badge = card.querySelector('.apt-badge');
+  let badge = card.querySelector('.apt-badge'), next = badge.nextElementSibling; if (next && next.classList.contains('apt-badge')) badge = next;   // F-80: the status badge (an EWINS airport draws its EWINS badge first)
   badge.className = `apt-badge ${sc}`; badge.textContent = sl;
   const issuesList = document.getElementById(`api-${icao}`);
-  if (issuesList) issuesList.innerHTML = renderAptIssues(status);
+  if (issuesList) issuesList.innerHTML = renderAptIssues(status, _aptAlertView(apt, data, status));   // F-82: a pending cause stays open
 }
 
 // ═══════════════════════════════════════════════════════
@@ -18139,11 +18700,129 @@ function _aptToggleAll(card, open) {
     if (chev) chev.classList.toggle('open', open);
   });
 }
+// D-TBD-4-6 (Q67 B): the NOTAM texts (pre.notam-raw-text) the first tap on a pending card drew open, kept in
+// _aptAlertTexts until the next tap on that card's line closes them as a row tap would (toggleNotamItem). A text
+// the crew toggles by hand in between is the crew's: the observer sees it and it is left as it is. Kept only if
+// it can all be read; any failure keeps nothing, so the tap closes as before (never a text the crew opened).
+function _aptAlertTextsKeep(icao) {
+  _aptAlertTextsDrop(icao);
+  try {
+    const list = document.getElementById(`api-${icao}`);
+    if (!list || !getAllAirports().some(a => a.icao === icao)) return;   // _aptAlertShowCause drew nothing
+    const texts = Array.from(list.querySelectorAll('pre.notam-raw-text')).filter(p => !p.hasAttribute('hidden'));
+    if (!texts.length) return;
+    const touched = new Set();
+    const obs = new MutationObserver(rs => rs.forEach(r => touched.add(r.target)));
+    texts.forEach(p => obs.observe(p, { attributes: true, attributeFilter: ['hidden'] }));
+    _aptAlertTexts.set(icao, { texts, touched, obs });
+  } catch (e) { _aptAlertTextsDrop(icao); }
+}
+// The next tap that closes the card: each kept text still open and not toggled by hand is closed; then forgotten.
+function _aptAlertTextsClose(icao) {
+  const k = _aptAlertTexts.get(icao);
+  if (!k) return;
+  _aptAlertTexts.delete(icao);
+  try {
+    k.obs.takeRecords().forEach(r => k.touched.add(r.target));
+    k.obs.disconnect();
+    k.texts.forEach(p => { if (!k.touched.has(p) && !p.hasAttribute('hidden')) toggleNotamItem(p.previousElementSibling); });
+  } catch (e) { /* the groups still close */ }
+}
+// A redraw (one card, or all with no icao) or a reset: nothing is left to close.
+function _aptAlertTextsDrop(icao) {
+  try {
+    [...(icao ? [icao] : _aptAlertTexts.keys())].forEach(i => { const k = _aptAlertTexts.get(i); if (k) k.obs.disconnect(); });
+  } catch (e) { /* forgotten all the same */ }
+  if (icao) _aptAlertTexts.delete(icao); else _aptAlertTexts.clear();
+}
 // The paste boxes: main's behaviour, unchanged (flipped by their own state).
 function _aptTogglePaste(inp) {
   const open = inp.style.display === 'flex';
   inp.style.display = open ? 'none' : 'flex';
   inp.style.flexDirection = 'column';
+}
+
+// Item 4 (D-TBD-4-1): the class of the card's ICAO while its status-change alert is pending:
+// red when the worst of its current WX, NOTAM (together, the card colour) and curfew levels is
+// red, otherwise yellow, never softer while pending. '' when no alert is pending.
+function _aptAlertMark(icao, cardColor, curfewColor) {
+  if (!_aptAlerts.has(icao)) return '';
+  return cardColor === 'red' || curfewColor === 'red' ? 'nt-red' : 'nt-yel';
+}
+
+// Item 4 (D-TBD-4-4): the crew opened the card: that airport's alert is cleared, its ICAO
+// drawn as before, and the tab button cleared once no alert is pending.
+function _aptAlertOpen(icao) {
+  if (!_aptAlerts.delete(icao)) return;
+  _aptAlertCause.delete(icao);   // D-TBD-4-6: the cause goes with the alert
+  const card = document.getElementById(`apc-${icao}`);
+  const el = card && card.querySelector('.apt-card-icao');
+  if (el) el.classList.remove('nt-red', 'nt-yel');
+  const lbl = el && el.nextElementSibling;   // D-TBD-4-6: the WX / CURFEW words (the only <span> beside the code)
+  if (lbl && lbl.tagName === 'SPAN') lbl.remove();
+  _aptAlertSyncTab();
+}
+
+// D-TBD-4-6: what a pending airport's card shows of its cause, or null: { keys: the cause NOTAMs' ID keys
+// (opened where the card has their rows), rows: the cause NOTAMs the card has no row for (the NOTAM
+// module's own items, drawn in General NOTAMs while pending: O-TBD-4-27 U3), wx, curfew (the words) }.
+// A NOTAM no longer in effect has no item, so nothing of it is drawn (O-TBD-4-28). The display must never
+// cost the crew the card: a cause that cannot be read is null, and the card is drawn as without it.
+function _aptAlertView(apt, data, status) {
+  const p = _aptAlerts.has(apt.icao) && _aptAlertCause.get(apt.icao);
+  if (!p || !p.shown) return null;
+  try {
+    const keys = new Set(p.shown.keys), rows = [];
+    if (keys.size && data.notams && data.notams.trim()) {
+      const drawn = new Set();
+      const add = i => { if (i.notamRaw) drawn.add(_aptNotamKey(i.notamRaw)); };
+      for (const g of (status.rwyGroups || new Map()).values()) (g.items || []).filter(i => i.level === 'red' || i.level === 'yellow').forEach(add);
+      (status.sidIssues || []).forEach(add); (status.starIssues || []).forEach(add);
+      _aptNotamEval(apt, data.notams).issues.forEach(i => {
+        if (!i.notamRaw || _aptAlertRank(i.level) < 2) return;
+        const k = _aptNotamKey(i.notamRaw);
+        if (keys.has(k) && !drawn.has(k)) { drawn.add(k); rows.push(i); }
+      });
+    }
+    return { keys, rows, wx: p.shown.wx, curfew: p.shown.curfew };
+  } catch (e) { return null; }
+}
+
+// D-TBD-4-6 (O-TBD-4-26 L1): the words beside a pending airport's code, in the Briefing line's look: WX when
+// its weather got worse, CURFEW when its curfew did, each in its part's current level (red, else yellow, as
+// the marker). '' when there is none. Never an apt-badge: refreshAptCard writes the first .apt-badge.
+function _aptAlertLabel(cause, status, curfewColor) {
+  if (!cause) return '';
+  const word = (w, lvl) => `<span style="color:${lvl === 'red' ? 'var(--sys-red)' : 'var(--sys-yellow)'};font-weight:600;font-size:13px">${esc(w)}</span>`;
+  const words = [];
+  if (cause.wx) words.push(word('WX', (status.wxIssues || []).reduce((w, i) => _aptAlertWorst(w, i.level), 'none')));
+  if (cause.curfew) words.push(word('CURFEW', curfewColor));
+  return words.length ? `<span style="color:var(--label3);margin:0 3px">·</span>${words.join('<span style="color:var(--label4);margin:0 2px">/</span>')}` : '';
+}
+
+// D-TBD-4-6 (O-TBD-4-22 A): the first tap on a pending card draws its issues list afresh with only the
+// cause open (as the card draws it while pending); no other group of the card is touched.
+function _aptAlertShowCause(icao) {
+  const apt = getAllAirports().find(a => a.icao === icao), list = document.getElementById(`api-${icao}`);
+  if (!apt || !list) return;
+  const data = airportData[icao] || { notams: '', weather: '' };
+  const status = evalAirport(icao, apt.eta, data.notams, data.weather, apt.wxWindow, apt.role, S.acftType);
+  list.innerHTML = renderAptIssues(status, _aptAlertView(apt, data, status));
+}
+
+// D-TBD-4-6 (O-TBD-4-20 A): once, after the Airports pill tap that cleared a red icon, the top-most pending
+// card in list order (getAllAirports) is brought to the top of the Airport card's list (#airportGrid).
+// The scroll must never cost the crew the tab switch: a position that cannot be read is no scroll.
+function _aptAlertScrollFirst() {
+  if (!_aptAlertScroll) return;
+  _aptAlertScroll = false;
+  try {
+    const first = getAllAirports().find(a => _aptAlerts.has(a.icao));
+    const grid = document.getElementById('airportGrid'), card = first && document.getElementById(`apc-${first.icao}`);
+    if (!grid || !card) return;
+    const pad = parseFloat(typeof getComputedStyle === 'function' ? getComputedStyle(grid).paddingTop : 0) || 0;
+    grid.scrollTop += card.getBoundingClientRect().top - grid.getBoundingClientRect().top - pad;
+  } catch (e) { /* no scroll */ }
 }
 // ══════════════════════════════════════════════════════
 //  FCIR / ASAP TOGGLE
