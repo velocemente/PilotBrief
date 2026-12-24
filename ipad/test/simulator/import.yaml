@@ -1,6 +1,8 @@
-# On the iPad simulator (Maestro), after the demo PDF was opened in the app.
+# On the iPad simulator (Maestro), with the invented OFP in "On My iPad".
 appId: com.pilotbrief.app
 ---
+# Opened by the test tool itself: a tap was lost when the app was already open before the tool had started.
+- launchApp
 - extendedWaitUntil: { visible: "Continue with beta access", timeout: 60000 }
 - takeScreenshot: 01-license
 - tapOn: "Continue with beta access"
