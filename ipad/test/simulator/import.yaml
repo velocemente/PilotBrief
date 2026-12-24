@@ -8,6 +8,8 @@ appId: com.pilotbrief.app
 - extendedWaitUntil: { visible: "Import an OFP", timeout: 20000 }
 - takeScreenshot: 02-flights
 - tapOn: "Choose PDF"
+- tapOn: { text: "Browse", optional: true }
+- tapOn: { text: "On My iPad", optional: true }
 - extendedWaitUntil: { visible: ".*demo-ofp.*", timeout: 20000 }
 - takeScreenshot: 03-picker
 - tapOn: ".*demo-ofp.*"

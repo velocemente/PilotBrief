@@ -48,7 +48,7 @@ export function Button({ label, onPress, kind = 'main', disabled, icon, style }:
   const bg = kind === 'main' ? (c.dark ? '#0a6fe0' : c.tint) : kind === 'soft' ? c.tintFill : kind === 'danger' ? c.redFill : 'transparent';
   const fg = kind === 'main' ? '#fff' : kind === 'danger' ? c.redText : c.tint;
   return (
-    <Pressable onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityState={{ disabled }}
+    <Pressable onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityState={{ disabled }} accessibilityLabel={label}
       style={({ pressed }) => [styles.button, { backgroundColor: bg, opacity: disabled ? 0.4 : pressed ? 0.7 : 1 }, style]}>
       {icon ? <Icon name={icon} size={18} color={fg} /> : null}
       <T bold style={{ color: fg }}>{label}</T>
