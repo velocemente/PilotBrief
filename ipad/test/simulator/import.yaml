@@ -8,12 +8,12 @@ appId: com.pilotbrief.app
 - extendedWaitUntil: { visible: "Import an OFP", timeout: 20000 }
 - takeScreenshot: 02-flights
 - tapOn: "Choose PDF"
-- tapOn: { text: "Browse", optional: true }
-- tapOn: { text: "On My iPad", optional: true }
-- extendedWaitUntil: { visible: ".*demo-ofp.*", timeout: 20000 }
+# Apple's file picker shows nothing of itself to a test, so it is tapped by place: On My iPad, then the only file.
+- waitForAnimationToEnd
+- tapOn: { point: "15%,27%" }
+- waitForAnimationToEnd
 - takeScreenshot: 03-picker
-- tapOn: ".*demo-ofp.*"
-- tapOn: { text: "Open", optional: true }
+- tapOn: { point: "52%,17%" }
 - extendedWaitUntil: { visible: "Block, 116,400", timeout: 60000 }
 - takeScreenshot: 04-preflight
 - tapOn: "Block, 116,400"
