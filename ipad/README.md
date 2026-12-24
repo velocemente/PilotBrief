@@ -31,6 +31,12 @@ npx expo run:ios         # on a Mac
 
 Never put real OFP data in this folder, a pull request or a screenshot: the repository is public.
 
+## FCIR/ASAP record
+
+Each time the button is turned on, `core/safety.ts` records the UTC time at once and `src/location.ts` adds the position
+when the iPad has one. The position keeps its own time and accuracy; without one the record says so. Location is used
+only while the app is open and only after that tap.
+
 ## License keys
 
 `node scripts/license.mjs issue --key <private.pem> --holder "Name" --expires 2027-12-31`

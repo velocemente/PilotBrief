@@ -4,6 +4,7 @@ import { airportCard, type AirportCard } from './airports.ts';
 import { computeLoadSheet, withEntry, type Entries, type LoadSheet, type NumberKey, type Published } from './loadsheet.ts';
 import { parseTime, readPublished } from './numbers.ts';
 import { operatorById, OPERATORS, type Operator } from './operators.ts';
+import { reportText, type Place, type SafetyEvent } from './safety.ts';
 import type { AirportText, Engine, FlightState, NatCard, OfpText, Pill, RawViews, RemarkTexts, RestPlan, Timeline, TimelineEvent } from './types.ts';
 
 export const SAVE_VERSION = 1;
@@ -21,6 +22,7 @@ export interface SavedFlight {
   raw: RawViews | null;
   texts: RemarkTexts | null;
   pills: Pill[];
+  safetyEvents: SafetyEvent[];
 }
 
 export type TimeField = 'outZ' | 'offZ' | 'etaDest' | 'tocZOverride';
@@ -37,6 +39,7 @@ export class Flight {
   publishedTimes!: { outZ: string; etaDest: string };
   entries: Entries = {};
   pills: Pill[] = [];
+  safetyEvents: SafetyEvent[] = [];
   private cards: AirportCard[] | null = null;
 
   private constructor(operator: Operator) {
@@ -94,6 +97,7 @@ export class Flight {
       version: SAVE_VERSION, operatorId: this.operator.id, state, airports: this.engine.airportData, timeline: this.engine._tl,
       dateISO: this.engine.window._flightDateISO, published: this.published, publishedTimes: this.publishedTimes,
       entries: this.entries, raw: this.engine._rawViews, texts: this.engine._ofpTexts, pills: this.pills,
+      safetyEvents: this.safetyEvents,
     }));
   }
 
@@ -109,6 +113,7 @@ export class Flight {
     e._rawViews = copy.raw; e._ofpTexts = copy.texts;
     if (!e._tlRestore(copy.timeline)) e._tlRecover();
     f.published = copy.published; f.publishedTimes = copy.publishedTimes; f.entries = copy.entries; f.pills = copy.pills;
+    f.safetyEvents = copy.safetyEvents ?? [];
     return f;
   }
 
@@ -156,7 +161,23 @@ export class Flight {
   get dateISO() { return this.engine.window._flightDateISO; }
 
   setText(field: TextField, value: string) { this.S[field] = value; }
-  setSafetyReport(on: boolean) { this.S.fcirAsap = on; }
+
+  // ── Safety report (FCIR/ASAP) ─────────────────────────────────────────────
+  // Every time it is turned on is recorded. Turning it off keeps the record.
+  startSafetyReport(at: string) {
+    if (this.S.fcirAsap) return;
+    this.S.fcirAsap = true;
+    this.safetyEvents = [...this.safetyEvents, { at, place: { status: 'waiting' } }];
+  }
+  stopSafetyReport() { this.S.fcirAsap = false; }
+  setSafetyPlace(at: string, place: Place) {
+    this.safetyEvents = this.safetyEvents.map(e => (e.at === at ? { ...e, place } : e));
+  }
+  // The app was closed while it waited for a position: that position will not come any more.
+  endWaiting(stillWaiting: ReadonlySet<string>) {
+    this.safetyEvents = this.safetyEvents.map(e => (e.place.status === 'waiting' && !stillWaiting.has(e.at) ? { ...e, place: { status: 'none' } } : e));
+  }
+  safetyText(): string { return reportText(this.operator.safetyReport, this.safetyEvents, this.S.fcirNarrative ?? ''); }
 
   // ── Airports ──────────────────────────────────────────────────────────────
   airports(): AirportCard[] {

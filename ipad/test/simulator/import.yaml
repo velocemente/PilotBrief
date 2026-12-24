@@ -33,9 +33,13 @@ appId: com.pilotbrief.app
 - takeScreenshot: 09-ofp-zoomed
 - tapOn: "Briefing"
 - takeScreenshot: 10-briefing-after-zoom
+- tapOn: "FCIR/ASAP"
+- tapOn: { text: "Allow While Using App", optional: true }
+- scrollUntilVisible: { element: "N5012.3 W03045.1.*", timeout: 60000 }
+- takeScreenshot: 11-fcir-asap
 - killApp
 - launchApp: { clearState: false }
 - extendedWaitUntil: { visible: "TST4120.*", timeout: 30000 }
 - tapOn: "TST4120.*"
 - extendedWaitUntil: { visible: "Block, 117,900.*", timeout: 10000 }
-- takeScreenshot: 11-reopened
+- takeScreenshot: 12-reopened

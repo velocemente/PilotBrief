@@ -56,12 +56,12 @@ export function Button({ label, onPress, kind = 'main', disabled, icon, style }:
   );
 }
 
-export function CopyButton({ text, label }: { text: string; label: string }) {
+export function CopyButton({ text, label }: { text: string | (() => string); label: string }) {
   const c = useColors();
   const [done, setDone] = useState(false);
   useEffect(() => { if (!done) return; const t = setTimeout(() => setDone(false), 1500); return () => clearTimeout(t); }, [done]);
   return <IconButton icon={done ? 'done' : 'copy'} color={done ? c.greenText : undefined} label={done ? 'Copied' : label}
-    onPress={() => { void Clipboard.setStringAsync(text).then(() => setDone(true)); }} />;
+    onPress={() => { void Clipboard.setStringAsync(typeof text === 'string' ? text : text()).then(() => setDone(true)); }} />;
 }
 
 export function Card({ title, right, children, accent, flush }: { title?: string; right?: ReactNode; children?: ReactNode; accent?: Level; flush?: boolean }) {

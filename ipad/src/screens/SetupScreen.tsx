@@ -2,11 +2,12 @@
 import { useState } from 'react';
 import { KeyboardAvoidingView, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { OPERATORS } from '../../core/operators';
+import { operatorById, OPERATORS } from '../../core/operators';
 import type { Settings } from '../storage.types';
 import { useApp } from '../state';
 import { radius, sp, useColors } from '../theme';
 import { Button, Card, Icon, Row, Segmented, Stepper, T } from '../ui';
+import { LocationRow } from './LocationRow';
 import { LicenseEntry } from './LicenseEntry';
 
 export function SetupScreen() {
@@ -62,12 +63,13 @@ export function OperatorList({ value, onChange }: { value: string; onChange: (id
   );
 }
 
-export function Preferences({ value, onChange }: { value: Pick<Settings, 'restBufferMins' | 'appearance'>; onChange: (p: Partial<Settings>) => void }) {
+export function Preferences({ value, onChange }: { value: Pick<Settings, 'operatorId' | 'restBufferMins' | 'appearance'>; onChange: (p: Partial<Settings>) => void }) {
   return (
     <Card title="Preferences">
       <Row label="Crew rest ends before landing">
         <Stepper label="time before landing" value={value.restBufferMins} unit="min" step={10} onChange={v => { if (v >= 0 && v <= 180) onChange({ restBufferMins: v }); }} />
       </Row>
+      <LocationRow operator={operatorById(value.operatorId) ?? OPERATORS[0]} />
       <Row label="Appearance" last>
         <View style={{ width: 300, maxWidth: '100%' }}>
           <Segmented value={value.appearance} onChange={appearance => onChange({ appearance })}

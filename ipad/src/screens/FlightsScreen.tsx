@@ -21,8 +21,8 @@ export function FlightsScreen() {
     if (!r.canceled) await app.importPdf(r.assets[0].uri);
   };
   const remove = (f: FlightRow) => {
-    if (Platform.OS === 'web') { app.removeFlight(f.id); return; }
-    Alert.alert(`Delete ${f.flight}?`, 'The flight, your notes and its OFP are deleted from this iPad.', [
+    if (Platform.OS === 'web' || f.report) { app.removeFlight(f.id); return; }
+    Alert.alert(`Delete ${f.flight}?`, 'The flight, your notes, any safety report record and its OFP are deleted from this iPad.', [
       { text: 'Cancel', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => app.removeFlight(f.id) },
     ]);
   };
@@ -49,11 +49,11 @@ export function FlightsScreen() {
           {app.flights.length ? (
             <View style={{ gap: sp.m }}>
               {app.flights.map(f => (
-                <Pressable key={f.id} onPress={() => app.openFlight(f.id)} accessibilityRole="button" accessibilityLabel={`${f.flight}, ${f.route}, ${f.date || 'no date'}`}
+                <Pressable key={f.id} onPress={() => app.openFlight(f.id)} accessibilityRole="button" accessibilityLabel={`${f.flight}, ${f.route}, ${f.date || 'no date'}${f.report ? `, ${app.operator.safetyReport} on` : ''}`}
                   style={({ pressed }) => ({ minHeight: 72, paddingLeft: sp.l, borderRadius: radius.m, backgroundColor: c.card, flexDirection: 'row', alignItems: 'center', opacity: pressed ? 0.6 : 1 })}>
                   <View style={{ flex: 1, gap: 2 }}>
-                    <T bold mono>{f.flight}</T>
-                    <T size="small" tone="soft">{f.route}{f.date ? `  ·  ${f.date}` : ''}{f.hasPdf ? '' : '  ·  text only'}</T>
+                    <T bold mono tone={f.report ? 'yellow' : 'main'}>{f.flight}</T>
+                    <T size="small" tone="soft">{f.route}{f.date ? `  ·  ${f.date}` : ''}{f.hasPdf ? '' : '  ·  text only'}{f.report ? <T size="small" bold tone="yellow">{`  ·  ${app.operator.safetyReport}`}</T> : null}</T>
                   </View>
                   <IconButton icon="remove" label={`Delete ${f.flight}`} color={c.text3} onPress={() => remove(f)} />
                 </Pressable>

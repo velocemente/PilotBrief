@@ -11,7 +11,7 @@ const pdfs = new Directory(Paths.document, 'flights');
 
 // One step per released change to the tables; never edit a step that has shipped.
 const MIGRATIONS = [
-  `CREATE TABLE flights (id TEXT PRIMARY KEY, updated TEXT NOT NULL, flight TEXT NOT NULL, route TEXT NOT NULL, date TEXT NOT NULL, hasPdf INTEGER NOT NULL, data TEXT NOT NULL);
+  `CREATE TABLE flights (id TEXT PRIMARY KEY, updated TEXT NOT NULL, flight TEXT NOT NULL, route TEXT NOT NULL, date TEXT NOT NULL, hasPdf INTEGER NOT NULL, report INTEGER NOT NULL, data TEXT NOT NULL);
    CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL);`,
 ];
 
@@ -30,7 +30,7 @@ const KEYCHAIN = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONL
 
 export const storage: Storage = {
   open: migrate,
-  flights: () => db.getAllSync<FlightRow>('SELECT id, updated, flight, route, date, hasPdf FROM flights ORDER BY updated DESC'),
+  flights: () => db.getAllSync<FlightRow>('SELECT id, updated, flight, route, date, hasPdf, report FROM flights ORDER BY updated DESC'),
   load(id) {
     const row = db.getFirstSync<{ data: string }>('SELECT data FROM flights WHERE id = ?', id);
     return row ? (JSON.parse(row.data) as SavedFlight) : null;
@@ -41,8 +41,8 @@ export const storage: Storage = {
     this.save(row, data);
   },
   save(row, data) {
-    db.runSync('INSERT INTO flights (id, updated, flight, route, date, hasPdf, data) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET updated = excluded.updated, date = excluded.date, data = excluded.data',
-      row.id, row.updated, row.flight, row.route, row.date, row.hasPdf ? 1 : 0, JSON.stringify(data));
+    db.runSync('INSERT INTO flights (id, updated, flight, route, date, hasPdf, report, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET updated = excluded.updated, date = excluded.date, report = excluded.report, data = excluded.data',
+      row.id, row.updated, row.flight, row.route, row.date, row.hasPdf ? 1 : 0, row.report ? 1 : 0, JSON.stringify(data));
   },
   remove(id) {
     db.runSync('DELETE FROM flights WHERE id = ?', id);

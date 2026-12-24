@@ -6,6 +6,7 @@ import { Flight, ImportError } from '../core/flight';
 import { checkLicense, type LicenseCheck } from '../core/license';
 import { operatorById, OPERATORS, type Operator } from '../core/operators';
 import type { OfpText } from '../core/types';
+import { locate } from './location';
 import { PdfReader } from './PdfReader';
 import type { ReaderJob } from './readerProtocol';
 import { storage } from './storage';
@@ -30,6 +31,7 @@ interface App {
   importing: boolean;
   problem: string | null;
   clearProblem(): void;
+  startSafetyReport(): void;
   change(fn: (f: Flight) => void, quiet?: boolean): void;   // quiet: typing in a notes box, nothing to redraw
 }
 class ReaderError extends Error {}
@@ -58,7 +60,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     clearTimeout(timer.current); timer.current = null;
     const o = openRef.current;
     if (!o) return;
-    o.row = { ...o.row, date: String(o.flight.S.date ?? '') };
+    o.row = { ...o.row, date: String(o.flight.S.date ?? ''), report: !!o.flight.S.fcirAsap };
     try { storage.save(o.row, o.flight.save()); } catch { setProblem('Your last change could not be saved. Check that this iPad has free space.'); }
   }, []);
   useEffect(() => { const s = Phase.addEventListener('change', p => { if (p !== 'active') flush(); }); return () => { s.remove(); flush(); }; }, [flush]);
@@ -71,19 +73,44 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (!quiet) setOpen({ row: o.row, flight: o.flight });
   }, [flush]);
 
+  // The time is on disk before anything is asked of the system; the position follows when there is one, also
+  // if the pilot has gone to another flight by then.
+  const waiting = useRef(new Set<string>());
+  const startSafetyReport = useCallback(() => {
+    const o = openRef.current;
+    if (!o || o.flight.S.fcirAsap) return;
+    const id = o.row.id, at = new Date().toISOString();
+    waiting.current.add(at);
+    change(f => f.startSafetyReport(at)); flush();
+    void locate(at).then(place => {
+      waiting.current.delete(at);
+      if (openRef.current?.row.id === id) { change(f => f.setSafetyPlace(at, place)); flush(); return; }
+      const data = storage.load(id), row = storage.flights().find(f => f.id === id);
+      if (!data || !row) return;
+      const f = Flight.open(data);
+      f.setSafetyPlace(at, place);
+      storage.save(row, f.save());
+    }).catch(() => setProblem('The location of the safety report could not be saved. The time is saved.'));
+  }, [change, flush]);
+
   const openFlight = useCallback((id: string) => {
     flush();
     try {
       const data = storage.load(id);
       const row = storage.flights().find(f => f.id === id);
-      if (data && row) setOpen({ row, flight: Flight.open(data) });
+      if (!data || !row) return;
+      const flight = Flight.open(data);
+      flight.endWaiting(waiting.current);
+      setOpen({ row, flight });
     } catch (e) { setProblem((e as Error).message); }
   }, [flush]);
   const closeFlight = useCallback(() => { flush(); setOpen(null); setFlights(storage.flights()); }, [flush]);
   const removeFlight = useCallback((id: string) => {
+    const report = storage.flights().find(f => f.id === id)?.report;
+    if (report) { setProblem(`Turn off ${operator.safetyReport} in this flight before you delete it.`); return; }
     if (openRef.current?.row.id === id) { if (timer.current) clearTimeout(timer.current); timer.current = null; setOpen(null); }
     storage.remove(id); setFlights(storage.flights());
-  }, []);
+  }, [operator]);
 
   // ── Importing ──
   const busy = useRef(false);
@@ -95,7 +122,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (settings) flight.setRest({ buffer: settings.restBufferMins });
       const S = flight.S;
       const now = new Date().toISOString();
-      const row: FlightRow = { id: now.replace(/\D/g, ''), updated: now, flight: S.fltNum, route: `${S.origIcao} – ${S.destIcao}`, date: S.date, hasPdf: !!pdfUri };
+      const row: FlightRow = { id: now.replace(/\D/g, ''), updated: now, flight: S.fltNum, route: `${S.origIcao} – ${S.destIcao}`, date: S.date, hasPdf: !!pdfUri, report: false };
       flush();
       await storage.add(row, flight.save(), pdfUri);
       if (pdfUri) storage.discard(pdfUri);
@@ -136,7 +163,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       return r;
     },
     async removeLicense() { await storage.saveLicenseKey(null); setKey(null); },
-    openFlight, closeFlight, removeFlight, importPdf, importText, change,
+    openFlight, closeFlight, removeFlight, importPdf, importText, change, startSafetyReport,
     clearProblem: () => setProblem(null),
   };
   return <Ctx.Provider value={value}>{children}{job ? <PdfReader job={job} /> : null}</Ctx.Provider>;

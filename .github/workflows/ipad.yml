@@ -71,6 +71,7 @@ jobs:
             fi
           done
           xcrun simctl terminate "$id" com.apple.DocumentsApp || true
+          xcrun simctl location "$id" set 50.205,-30.7516667
           xcrun simctl launch "$id" com.pilotbrief.app
       - name: Use the app
         run: |

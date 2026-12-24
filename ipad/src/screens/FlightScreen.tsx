@@ -2,7 +2,9 @@
 import { useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import type { Flight } from '../../core/flight';
 import { callsign } from '../../core/notes';
+import { utcTime } from '../../core/safety';
 import { OfpViewer, type OfpViewerRef } from '../OfpViewer';
 import { type OpenFlight, useApp } from '../state';
 import { storage } from '../storage';
@@ -43,7 +45,7 @@ export function FlightScreen({ open }: { open: OpenFlight }) {
           <IconButton icon="back" label="All flights" onPress={closeFlight} />
           <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 170 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: sp.s, flexWrap: 'wrap' }}>
-              <T size="heading" bold mono accessibilityRole="header">{S.fltNum}</T>
+              <T size="heading" bold mono tone={S.fcirAsap ? 'yellow' : 'main'} accessibilityRole="header">{S.fltNum}</T>
               <T bold tone="soft">{S.origIcao} – {S.destIcao}</T>
               {S.etopsSpec ? <Badge level="unknown" label={`ETOPS ${S.etopsSpec}${S.etopsEntry ? `  ENTRY ${S.etopsEntry}` : ''}`} /> : null}
             </View>
@@ -54,9 +56,10 @@ export function FlightScreen({ open }: { open: OpenFlight }) {
               {callsign(S) ? <T size="small" tone="soft">{callsign(S)}</T> : null}
             </View>
           </View>
-          <View style={{ flexDirection: 'row', gap: sp.m, paddingRight: sp.s }}>
+          <View style={{ flexDirection: 'row', gap: sp.m, paddingRight: sp.s, flexWrap: 'wrap', flexShrink: 1 }}>
             <Time label="OUT" value={S.outZ} was={flight.publishedTimes.outZ} onPress={() => setEntry({ kind: 'time', field: 'outZ' })} />
             <Time label="IN" value={S.etaDest} was={flight.publishedTimes.etaDest} onPress={() => setEntry({ kind: 'time', field: 'etaDest' })} />
+            <SafetySwitch flight={flight} />
           </View>
         </View>
         {tab === 'briefing' ? (
@@ -91,6 +94,22 @@ export function FlightScreen({ open }: { open: OpenFlight }) {
       </View>
       {entry ? <EntrySheet flight={flight} entry={entry} onClose={() => setEntry(null)} /> : null}
     </View>
+  );
+}
+
+// On every tab, one tap: the time is taken at that moment.
+function SafetySwitch({ flight }: { flight: Flight }) {
+  const { change, startSafetyReport } = useApp();
+  const c = useColors();
+  const on = !!flight.S.fcirAsap;
+  const last = flight.safetyEvents.at(-1);
+  return (
+    <Pressable onPress={() => { if (on) change(f => f.stopSafetyReport()); else startSafetyReport(); }} accessibilityRole="switch" accessibilityState={{ checked: on }}
+      accessibilityLabel={flight.operator.safetyReport}
+      style={({ pressed }) => ({ minHeight: 44, justifyContent: 'center', alignItems: 'center', paddingHorizontal: sp.m, borderRadius: radius.s, backgroundColor: on ? c.yellowFill : c.fill, opacity: pressed ? 0.6 : 1 })}>
+      <T size="small" bold tone={on ? 'yellow' : 'soft'}>{flight.operator.safetyReport}</T>
+      {on && last ? <T size="tiny" bold mono tone="yellow">{utcTime(last.at)}</T> : null}
+    </Pressable>
   );
 }
 

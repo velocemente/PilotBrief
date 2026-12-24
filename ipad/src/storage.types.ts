@@ -1,6 +1,6 @@
 import type { SavedFlight } from '../core/flight';
 
-export interface FlightRow { id: string; updated: string; flight: string; route: string; date: string; hasPdf: boolean | number }
+export interface FlightRow { id: string; updated: string; flight: string; route: string; date: string; hasPdf: boolean | number; report: boolean | number }   // report: FCIR/ASAP is on
 export interface Settings { operatorId: string; restBufferMins: number; appearance: 'system' | 'light' | 'dark'; betaAccess: boolean }
 export interface Storage {
   open(): void;

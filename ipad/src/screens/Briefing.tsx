@@ -6,6 +6,7 @@ import type { Flight, TextField } from '../../core/flight';
 import type { Figure, NumberKey } from '../../core/loadsheet';
 import { catLines, ddgItems, isCdl, landingDdg, permitText, remarksOpen, tlrLabel } from '../../core/notes';
 import { formatDelta, formatNumber } from '../../core/numbers';
+import { placeText, utcDateTime } from '../../core/safety';
 import type { DdgItem, Level } from '../../core/types';
 import { useApp } from '../state';
 import { radius, sp, useColors } from '../theme';
@@ -178,15 +179,20 @@ function Remarks({ flight }: { flight: Flight }) {
   );
 }
 
+// Shown on all three phases, as in the PWA. When it is off, only what was recorded stays in view.
 function SafetyReport({ flight }: { flight: Flight }) {
-  const { change } = useApp();
   const text = useText(flight);
   const name = flight.operator.safetyReport;
-  if (!flight.S.fcirAsap) return <Button kind="plain" icon="edit" label={`Start ${name} narrative`} onPress={() => change(f => f.setSafetyReport(true))} />;
+  const events = flight.safetyEvents;
+  if (!flight.S.fcirAsap && !events.length) return null;
+  const record = events.map((e, i) => (
+    <Row key={e.at} label={`Turned on ${utcDateTime(e.at)}`} note={placeText(e.place)} last={i === events.length - 1} />
+  ));
+  if (!flight.S.fcirAsap) return <Card title={`${name} record`} right={<CopyButton text={() => flight.safetyText()} label={`Copy ${name} record`} />}>{record}</Card>;
   return (
-    <Card title={`${name} narrative`} accent="yellow" right={<CopyButton text={flight.S.fcirNarrative} label={`Copy ${name} narrative`} />}>
+    <Card title={`${name} narrative`} accent="yellow" right={<CopyButton text={() => flight.safetyText()} label={`Copy ${name} narrative`} />}>
+      {record}
       {text('fcirNarrative', `Describe the events for the ${name} report`, { minHeight: 140 })}
-      <Button kind="plain" label="Hide" onPress={() => change(f => f.setSafetyReport(false))} />
     </Card>
   );
 }

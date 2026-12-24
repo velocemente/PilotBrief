@@ -33,6 +33,12 @@ const config: ExpoConfig = {
   },
   plugins: [
     'expo-sqlite', 'expo-secure-store',
+    // Only while the app is in use, never in the background.
+    ['expo-location', {
+      locationWhenInUsePermission: 'When you turn on FCIR/ASAP, PilotBrief records your position with the time. It stays on this iPad.',
+      locationAlwaysPermission: false, locationAlwaysAndWhenInUsePermission: false,
+      motionUsagePermission: false, locationFullAccuracyPermission: false,
+    }],
     ['expo-build-properties', { ios: { deploymentTarget: '17.0' } }],
   ],
 };

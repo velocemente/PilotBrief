@@ -46,7 +46,6 @@ async function importDemo(page: Page) {
   const chooser = page.waitForEvent('filechooser');
   await b(page, 'Choose PDF').click();
   await (await chooser).setFiles({ name: 'demo.pdf', mimeType: 'application/pdf', buffer: pdf });
-  await see(page, 'CHECK BLOCK FUEL').catch(() => {});
 }
 
 test('a flight from setup to descent', async () => {
@@ -155,4 +154,41 @@ test('a file that is not an OFP changes nothing', async () => {
   await (await chooser).setFiles({ name: 'x.pdf', mimeType: 'application/pdf', buffer: Buffer.from('no') });
   await warned;
   await see(page, 'Imported flights appear here');
+});
+
+test('FCIR/ASAP records the time and the position', async () => {
+  const { page, errors } = await start({ width: 1194, height: 834 });
+  await page.context().grantPermissions(['geolocation']);
+  await setup(page); await importDemo(page);
+  await see(page, '116,400');
+  const button = page.getByRole('switch', { name: 'FCIR/ASAP' });
+  const before = new Date(Math.floor(Date.now() / 1000) * 1000);
+  await page.context().setGeolocation({ latitude: 50.205, longitude: -30.7516667, accuracy: 12 });
+  await button.click();
+  await see(page, /N5012\.3 W03045\.1 \(±12 m, position at \d\d:\d\d:\d\dZ\)/);
+  const shown = (await page.getByText(/^Turned on /).innerText()).match(/(\d\d) DEC|(\d\d:\d\d:\d\d)Z/g)!.at(-1)!.slice(0, 8);
+  assert.ok([0, 1, 2, 3].some(s => new Date(+before + s * 1000).toISOString().slice(11, 19) === shown), `${shown} is not the time of the tap`);
+  await page.getByLabel(/^Describe the events/).scrollIntoViewIfNeeded();
+  await shot(page, '13-fcir');
+
+  // In the list it is marked and cannot be deleted while it is on; the record survives closing and turning off.
+  await b(page, 'All flights').click();
+  await b(page, /^TST4120.*FCIR\/ASAP on/).waitFor();
+  const refused = page.waitForEvent('console', m => /Turn off FCIR\/ASAP/.test(m.text()));   // an alert on the iPad
+  await b(page, 'Delete TST4120/14').click();
+  await refused;
+  await b(page, /^TST4120/).click();
+  await button.click();
+  await see(page, 'FCIR/ASAP record');
+  await see(page, /N5012\.3 W03045\.1/);
+  assert.deepEqual(errors, []);
+});
+
+test('FCIR/ASAP records the time when location is refused', async () => {
+  const { page } = await start({ width: 834, height: 1194 });
+  await setup(page); await importDemo(page);
+  await see(page, '116,400');
+  await page.getByRole('switch', { name: 'FCIR/ASAP' }).click();
+  await see(page, /^Turned on .*Z$/);
+  await see(page, /Location not available: location access is off/);
 });
