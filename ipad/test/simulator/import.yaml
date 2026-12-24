@@ -1,0 +1,41 @@
+# On the iPad simulator (Maestro), after the demo PDF was opened in the app.
+appId: com.pilotbrief.app
+---
+- extendedWaitUntil: { visible: "Continue with beta access", timeout: 60000 }
+- takeScreenshot: 01-license
+- tapOn: "Continue with beta access"
+- tapOn: "Start using PilotBrief"
+- extendedWaitUntil: { visible: "Import an OFP", timeout: 20000 }
+- takeScreenshot: 02-flights
+- tapOn: "Choose PDF"
+- extendedWaitUntil: { visible: ".*demo-ofp.*", timeout: 20000 }
+- takeScreenshot: 03-picker
+- tapOn: ".*demo-ofp.*"
+- tapOn: { text: "Open", optional: true }
+- extendedWaitUntil: { visible: "Block, 116,400", timeout: 60000 }
+- takeScreenshot: 04-preflight
+- tapOn: "Block, 116,400"
+- extendedWaitUntil: { visible: "Published in the OFP", timeout: 10000 }
+- inputText: "117.9"
+- assertVisible: "117,900 KGS"
+- takeScreenshot: 05-number
+- tapOn: "Use 117,900"
+- extendedWaitUntil: { visible: "Block, 117,900.*", timeout: 10000 }
+- tapOn: "Enroute"
+- takeScreenshot: 06-enroute
+- tapOn: "Airports.*"
+- takeScreenshot: 07-airports
+- tapOn: "OFP"
+- waitForAnimationToEnd
+- takeScreenshot: 08-ofp
+- doubleTapOn: { point: "40%,45%" }
+- waitForAnimationToEnd
+- takeScreenshot: 09-ofp-zoomed
+- tapOn: "Briefing"
+- takeScreenshot: 10-briefing-after-zoom
+- killApp
+- launchApp: { clearState: false }
+- extendedWaitUntil: { visible: "TST4120.*", timeout: 30000 }
+- tapOn: "TST4120.*"
+- extendedWaitUntil: { visible: "Block, 117,900.*", timeout: 10000 }
+- takeScreenshot: 11-reopened

@@ -1,0 +1,39 @@
+# PilotBrief for iPad
+
+The native iPad app (Expo, React Native). It uses the PWA's own parsers and rules, taken from `../index.html`
+when the app is built. The PWA is not changed by anything in this folder.
+
+| Folder | What it holds |
+|---|---|
+| `core/` | Flight logic without screens: number entry, fuel and weights, airports, license keys, operators as data |
+| `core/generated/` | The PWA's parsers and rules, and the PDF reader page. Built by `npm run core`, not committed |
+| `modules/pdf-viewer/` | The OFP viewer: Apple PDFKit, with its own zoom |
+| `src/` | Screens, storage, importing |
+| `scripts/` | `build-core`, `build-reader`, `license` |
+| `test/` | Tests; `test/demo` is an invented OFP, the only one that may be used for screenshots |
+
+## Taking over a new PWA version
+
+1. Put the new `index.html` in the repository root, or point `PB_INDEX_HTML` at it.
+2. `npm run core`. It stops with a message if a function the app needs was renamed or now uses the screen or network.
+3. `npm run test:packages`, with `pilotbrief-fixtures` beside this repository (or `PB_FIXTURES`). It compares the app with the PWA on every package.
+
+## Commands
+
+```bash
+npm ci
+npm run typecheck
+npm test                 # numbers, license keys
+npm run test:packages    # needs the private test packages; missing packages fail
+npm run test:screens     # the screens in a browser, with the invented OFP
+npx expo run:ios         # on a Mac
+```
+
+Never put real OFP data in this folder, a pull request or a screenshot: the repository is public.
+
+## License keys
+
+`node scripts/license.mjs issue --key <private.pem> --holder "Name" --expires 2027-12-31`
+
+The private key stays outside the repository. Beta keys work in TestFlight builds only. The App Store version must sell
+to individuals through Apple (guideline 3.1.1); until that exists, a build with `EXPO_PUBLIC_CHANNEL=store` stops.
