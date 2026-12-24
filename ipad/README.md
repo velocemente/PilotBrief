@@ -37,6 +37,12 @@ Each time the button is turned on, `core/safety.ts` records the UTC time at once
 when the iPad has one. The position keeps its own time and accuracy; without one the record says so. Location is used
 only while the app is open and only after that tap.
 
+## TestFlight
+
+Actions, "iPad app to TestFlight", Run workflow, on `main`. It needs four repository secrets: `APPLE_TEAM_ID`,
+`ASC_ISSUER_ID`, `ASC_KEY_ID` and `ASC_KEY_P8` (an App Store Connect team key with the Admin role, which Apple asks for
+to sign in the cloud). Every run gets its own build number.
+
 ## License keys
 
 `node scripts/license.mjs issue --key <private.pem> --holder "Name" --expires 2027-12-31`
