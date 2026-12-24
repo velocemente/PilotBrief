@@ -41,12 +41,14 @@ export const today = () => new Date().toISOString().slice(0, 10);   // UTC
 
 export function AppProvider({ children }: { children: ReactNode }) {
   const [settings, setSettings] = useState(() => { storage.open(); return storage.settings(); });
-  const [key, setKey] = useState(() => storage.licenseKey());
   const [flights, setFlights] = useState(() => storage.flights());
   const [open, setOpen] = useState<OpenFlight | null>(null);
   const [job, setJob] = useState<ReaderJob | null>(null);
   const [importing, setImporting] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  // A Keychain that cannot be read must never keep a pilot from the saved flights.
+  const [stored] = useState(() => { try { return { key: storage.licenseKey(), problem: null }; } catch { return { key: null, problem: 'The license key on this iPad could not be read. Saved flights still open. Enter the key again in Settings.' }; } });
+  const [key, setKey] = useState(stored.key);
+  const [problem, setProblem] = useState<string | null>(stored.problem);
 
   const license = useMemo(() => (key ? checkLicense(key, 'beta', today()) : null), [key]);
   const canImport = license?.status === 'valid' || !!settings?.betaAccess;
