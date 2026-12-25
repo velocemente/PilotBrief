@@ -53,18 +53,18 @@ jobs:
       - run: npm run typecheck && npm test
       - run: npx expo prebuild --platform ios --no-install
       - run: cd ios && pod install
-      # Signed without an identity here; the export below signs it for the App Store. Signing the archive itself
+      # Not signed here; the export below signs it for the App Store. Signing the archive itself
       # would need a registered iPad and a new developer certificate on every run.
       - name: Build for iPad
         run: |
           set -o pipefail
           xcodebuild archive -workspace ios/PilotBrief.xcworkspace -scheme PilotBrief -configuration Release \
             -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/PilotBrief.xcarchive" -derivedDataPath build \
-            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- 'CODE_SIGN_IDENTITY[sdk=iphoneos*]=-' AD_HOC_CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
             > xcodebuild.log 2>&1 || { grep -E "error:|error |FAILED" xcodebuild.log | head -60; tail -30 xcodebuild.log; exit 1; }
           app="$RUNNER_TEMP/PilotBrief.xcarchive/Products/Applications/PilotBrief.app"
           for k in CFBundleIdentifier CFBundleShortVersionString CFBundleVersion MinimumOSVersion DTSDKName; do echo "$k $(/usr/libexec/PlistBuddy -c "Print $k" "$app/Info.plist")"; done
-          test -s "$app/main.jsbundle"; codesign --verify --deep "$app"; du -sh "$app"
+          test -s "$app/main.jsbundle"; lipo -archs "$app/PilotBrief"; /usr/libexec/PlistBuddy -c "Print ApplicationProperties" "$RUNNER_TEMP/PilotBrief.xcarchive/Info.plist"; du -sh "$app"
       - name: Sign for the App Store and send to TestFlight
         if: env.SEND == 'true'
         env:
