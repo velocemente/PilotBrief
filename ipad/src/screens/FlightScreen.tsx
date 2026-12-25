@@ -1,11 +1,10 @@
 // One flight: the header, the four tabs of the PWA and the entry sheets.
-import { useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useState } from 'react';
+import { Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Flight } from '../../core/flight';
 import { callsign } from '../../core/notes';
 import { utcTime } from '../../core/safety';
-import { OfpViewer, type OfpViewerRef } from '../OfpViewer';
 import { type OpenFlight, useApp } from '../state';
 import { storage } from '../storage';
 import { radius, sp, useColors } from '../theme';
@@ -14,6 +13,7 @@ import { AirportsTab } from './AirportsTab';
 import { AlternatesTab } from './AlternatesTab';
 import { Descent, Enroute, Preflight } from './Briefing';
 import { EntrySheet, type Entry } from './EntrySheet';
+import { PdfMessage, PdfPages } from './PdfPages';
 
 type Tab = 'briefing' | 'airports' | 'ofp' | 'alternates';
 type Phase = 'preflight' | 'enroute' | 'descent';
@@ -123,33 +123,9 @@ function Time({ label, value, was, onPress }: { label: string; value: string; wa
 }
 
 function OfpTab({ id, pills }: { id: string; pills: { label: string; pageNum: number }[] }) {
-  const c = useColors();
-  const viewer = useRef<OfpViewerRef>(null);
-  const [at, setAt] = useState<{ page: number; of: number } | null>(null);
-  const [failed, setFailed] = useState(false);
   const [uri] = useState(() => storage.pdfUri(id));
-  if (!uri || failed) {
-    return <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: sp.xl }}>
-      <T tone="soft" style={{ textAlign: 'center' }}>{failed ? 'The OFP file of this flight could not be opened. Import the PDF again.' : 'This flight was imported as text, so there is no PDF to show.'}</T>
-    </View>;
-  }
-  return (
-    <View style={{ flex: 1 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: c.card, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.line }}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: sp.s, padding: sp.s }}>
-          {pills.map((p, i) => (
-            <Pressable key={i} onPress={() => void viewer.current?.goTo(p.pageNum)} accessibilityRole="button" accessibilityLabel={`${p.label}, page ${p.pageNum}`}
-              style={({ pressed }) => ({ minHeight: 44, justifyContent: 'center', paddingHorizontal: sp.l, borderRadius: radius.l + 6, backgroundColor: c.fill, opacity: pressed ? 0.6 : 1 })}>
-              <T size="small" bold tone="tint">{p.label}</T>
-            </Pressable>
-          ))}
-        </ScrollView>
-        {at ? <T size="caption" tone="soft" mono style={{ paddingHorizontal: sp.s }}>{at.page} / {at.of}</T> : null}
-        <IconButton icon="find" label="Find in OFP" onPress={() => void viewer.current?.find()} />
-      </View>
-      <OfpViewer ref={viewer} uri={uri} style={{ flex: 1 }} onPage={e => setAt(e.nativeEvent)} onFail={() => setFailed(true)} />
-    </View>
-  );
+  if (!uri) return <PdfMessage text="This flight was imported as text, so there is no PDF to show." />;
+  return <PdfPages uri={uri} pills={pills} failedText="The OFP file of this flight could not be opened. Import the PDF again." />;
 }
 
 const styles = StyleSheet.create({

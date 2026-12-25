@@ -72,7 +72,7 @@ jobs:
           key: ${{ steps.app.outputs.cache-primary-key }}
       - name: Start an iPad with the invented OFP in Files
         run: |
-          node --no-warnings test/demo/demo-pdf.ts "$RUNNER_TEMP/demo-ofp.pdf"
+          node --no-warnings test/demo/demo-pdf.ts "$RUNNER_TEMP/demo-ofp.pdf" "$RUNNER_TEMP/other.pdf"
           id=$(xcrun simctl list devices available -j | node -e 'const d=Object.entries(JSON.parse(require("fs").readFileSync(0)).devices).filter(([k])=>/iOS/.test(k)).sort((a,b)=>a[0].localeCompare(b[0],"en",{numeric:true})).flatMap(x=>x[1]).filter(x=>/iPad/.test(x.name));console.log((d.filter(x=>/11-inch/.test(x.name)).pop()||d.pop()).udid)')
           echo "UDID=$id" >> "$GITHUB_ENV"
           xcrun simctl boot "$id"; xcrun simctl bootstatus "$id" -b
@@ -81,7 +81,7 @@ jobs:
           sleep 15
           for g in ~/Library/Developer/CoreSimulator/Devices/$id/data/Containers/Shared/AppGroup/*/; do
             if /usr/libexec/PlistBuddy -c 'Print MCMMetadataIdentifier' "$g/.com.apple.mobile_container_manager.metadata.plist" 2>/dev/null | grep -q FileProvider.LocalStorage; then
-              mkdir -p "$g/File Provider Storage"; cp "$RUNNER_TEMP/demo-ofp.pdf" "$g/File Provider Storage/"; echo "copied"
+              mkdir -p "$g/File Provider Storage"; cp "$RUNNER_TEMP/demo-ofp.pdf" "$g/File Provider Storage/"; echo "FILES=$g/File Provider Storage" >> "$GITHUB_ENV"
             fi
           done
           xcrun simctl terminate "$id" com.apple.DocumentsApp || true
@@ -94,6 +94,8 @@ jobs:
           curl -fsSL https://get.maestro.mobile.dev | bash
           mkdir -p shots && cd shots
           ~/.maestro/bin/maestro --device "$UDID" test ../test/simulator/import.yaml
+          cp "$RUNNER_TEMP/other.pdf" "$FILES/demo-ofp.pdf"
+          ~/.maestro/bin/maestro --device "$UDID" test ../test/simulator/other-pdf.yaml
       - name: What the app reported
         if: failure()
         run: |

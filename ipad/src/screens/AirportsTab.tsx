@@ -66,14 +66,14 @@ function Airport({ a, flight }: { a: AirportCard; flight: Flight }) {
           )) : <T tone="soft" size="small">No weather for this airport.</T>}
         </View>
         {a.remarksWeather.length ? <Disclosure title="Weather in the OFP remarks">{a.remarksWeather.map((t, i) => <Raw key={i} text={t} />)}</Disclosure> : null}
-        <Disclosure title="Weather as printed">
+        <Disclosure title="Full weather text">
           {a.weatherText ? <Raw text={a.weatherText} /> : null}
           <Button kind="plain" icon="paste" label="Paste newer weather" onPress={() => setPaste('weather')} style={{ alignSelf: 'flex-start' }} />
         </Disclosure>
       </Card>
       <Card title="NOTAMs" flush>
         {a.notams.length ? a.notams.map((n, i) => <Notam key={i} n={n} />) : <T tone="soft" size="small" style={{ paddingHorizontal: sp.l, paddingBottom: sp.m }}>{data.notams?.trim() ? 'No NOTAM needs review at the planned time. The full list is below.' : 'No NOTAMs for this airport.'}</T>}
-        <Disclosure title="All NOTAMs as printed">
+        <Disclosure title="Full NOTAM text">
           {a.notamText ? <Raw text={a.notamText} /> : null}
           <Button kind="plain" icon="paste" label="Paste newer NOTAMs" onPress={() => setPaste('notams')} style={{ alignSelf: 'flex-start' }} />
         </Disclosure>
@@ -109,7 +109,7 @@ function PasteSheet({ icao, field, current, onClose }: { icao: string; field: 'n
   return (
     <Sheet visible title={`${icao} ${what}`} onClose={onClose}
       action={<Button kind="plain" label="Accept" disabled={text === current} style={{ paddingHorizontal: 0 }} onPress={() => { change(f => f.setAirportText(icao, field, text)); onClose(); }} />}>
-      <T size="small" tone="soft">{`This text is what the app checks. Replace it with newer ${what}; the text under OFP stays as printed.`}</T>
+      <T size="small" tone="soft">{`This text is what the app checks. Replace it with newer ${what}; the PDF under OFP does not change.`}</T>
       <Field label={`${icao} ${what}`} value={text} onChange={setText} multiline textAlignVertical="top" autoCapitalize="characters" style={{ minHeight: 360, fontFamily: mono, fontSize: 14 }} />
     </Sheet>
   );

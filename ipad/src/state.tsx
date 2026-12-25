@@ -29,6 +29,8 @@ interface App {
   importPdf(uri: string): Promise<void>;
   importText(text: string): Promise<void>;
   importing: boolean;
+  unreadPdf: { uri: string; reason: string } | null;   // a PDF that gave no briefing, still shown as it is
+  closeUnreadPdf(): void;
   problem: string | null;
   clearProblem(): void;
   startSafetyReport(): void;
@@ -115,10 +117,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [operator]);
 
   // ── Importing ──
+  const [unreadPdf, setUnreadPdf] = useState<App['unreadPdf']>(null);
+  const closeUnreadPdf = useCallback(() => setUnreadPdf(u => { if (u) storage.discard(u.uri); return null; }), []);
   const busy = useRef(false);
   const importFlight = useCallback(async (getText: () => Promise<OfpText>, pdfUri: string | null) => {
     if (busy.current) return;
-    busy.current = true; setImporting(true); setProblem(null);
+    busy.current = true; setImporting(true); setProblem(null); closeUnreadPdf();
     try {
       const flight = Flight.import(await getText(), operator);
       if (settings) flight.setRest({ buffer: settings.restBufferMins });
@@ -131,9 +135,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setFlights(storage.flights()); setOpen({ row, flight });
     } catch (e) {
       // Only messages written for the crew are shown as they are.
-      setProblem(e instanceof ImportError || e instanceof ReaderError ? e.message : 'This OFP could not be imported. Nothing was saved. Try the file again.');
+      const reason = e instanceof ImportError || e instanceof ReaderError ? e.message : 'This OFP could not be imported. Nothing was saved. Try the file again.';
+      if (pdfUri) setUnreadPdf({ uri: pdfUri, reason }); else setProblem(reason);
     } finally { busy.current = false; setJob(null); setImporting(false); }
-  }, [operator, settings, flush]);
+  }, [operator, settings, flush, closeUnreadPdf]);
   const importPdf = useCallback((uri: string) => importFlight(async () => {
     const base64 = await storage.readPdf(uri);
     return new Promise<OfpText>((resolve, reject) => setJob({ base64, resolve, reject: e => reject(new ReaderError(e.message)) }));
@@ -157,7 +162,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [received, settings, canImport, importing, importPdf]);
 
   const value: App = {
-    settings, operator, license, canImport, flights, open, importing, problem,
+    settings, operator, license, canImport, flights, open, importing, problem, unreadPdf, closeUnreadPdf,
     saveSettings(s) { storage.saveSettings(s); setSettings(s); },
     async enterLicense(text) {
       const r = checkLicense(text, 'beta', today());

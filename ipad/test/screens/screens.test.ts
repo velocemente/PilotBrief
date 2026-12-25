@@ -7,7 +7,7 @@ import path from 'node:path';
 import test, { after, before } from 'node:test';
 import type { Browser, Page } from 'playwright-core';
 import { launch } from '../browser.ts';
-import { demoPdf } from '../demo/demo-pdf.ts';
+import { demoPdf, otherPdf } from '../demo/demo-pdf.ts';
 
 const root = path.join(import.meta.dirname, '..', '..', 'dist', 'web');
 const shots = process.env.PB_SHOTS;
@@ -147,12 +147,12 @@ test('Split View width fits without sideways scrolling', async () => {
 
 test('a file that is not an OFP changes nothing', async () => {
   const { page } = await start({ width: 1194, height: 834 });
-  const warned = page.waitForEvent('console', { predicate: m => /could not be read as a PDF/.test(m.text()) });
   await setup(page);
   const chooser = page.waitForEvent('filechooser');
   await b(page, 'Choose PDF').click();
   await (await chooser).setFiles({ name: 'x.pdf', mimeType: 'application/pdf', buffer: Buffer.from('no') });
-  await warned;
+  await see(page, /could not be read as a PDF/);
+  await b(page, 'All flights').click();
   await see(page, 'Imported flights appear here');
 });
 
@@ -191,4 +191,26 @@ test('FCIR/ASAP records the time when location is refused', async () => {
   await page.getByRole('switch', { name: 'FCIR/ASAP' }).click();
   await see(page, /^Turned on .*Z$/);
   await see(page, /Location not available: location access is off/);
+});
+
+test('an uploaded PDF is shown as the PDF, also when it gives no briefing', async () => {
+  const { page, errors } = await start({ width: 1194, height: 834 });
+  await setup(page); await importDemo(page);
+  await see(page, '116,400');
+  await page.getByRole('tab', { name: 'OFP' }).click();
+  await page.getByTestId('ofp-pdf').waitFor();
+  assert.equal(await page.getByText('CHECK BLOCK FUEL').count(), 0, 'text from the PDF stands where the PDF belongs');
+  await b(page, 'All flights').click();
+
+  const chooser = page.waitForEvent('filechooser');
+  await b(page, 'Choose PDF').click();
+  await (await chooser).setFiles({ name: 'menu.pdf', mimeType: 'application/pdf', buffer: await otherPdf() });
+  await see(page, 'PDF without a briefing');
+  await see(page, /You can read the PDF here/);
+  assert.ok(await page.getByTestId('ofp-pdf').getAttribute('aria-label'), 'the viewer has the file');
+  await shot(page, '14-pdf-without-briefing');
+  await b(page, 'All flights').click();
+  await see(page, 'Import an OFP');
+  assert.equal(await page.getByRole('button', { name: /^Delete / }).count(), 1, 'nothing was saved');
+  assert.deepEqual(errors, []);
 });

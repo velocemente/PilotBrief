@@ -31,6 +31,11 @@ npx expo run:ios         # on a Mac
 
 Never put real OFP data in this folder, a pull request or a screenshot: the repository is public.
 
+## The OFP is always the original PDF
+
+An uploaded PDF is kept byte for byte and shown only by `src/screens/PdfPages.tsx`, in Apple's PDF reader. Text the app
+has taken out of it never stands in for it. A PDF that gives no briefing is still shown, but not kept.
+
 ## FCIR/ASAP record
 
 Each time the button is turned on, `core/safety.ts` records the UTC time at once and `src/location.ts` adds the position

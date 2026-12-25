@@ -15,7 +15,7 @@ appId: com.pilotbrief.app
 - tapOn: { point: "15%,27%" }
 - waitForAnimationToEnd
 - takeScreenshot: 03-picker
-- tapOn: { point: "52%,17%" }
+- tapOn: { point: "48%,14%" }
 - extendedWaitUntil: { visible: "Block, 116,400", timeout: 60000 }
 - takeScreenshot: 04-preflight
 - tapOn: "Block, 116,400"

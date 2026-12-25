@@ -2,6 +2,6 @@
 import { Text, View } from 'react-native';
 import type { OfpViewerProps } from './OfpViewer';
 
-export function OfpViewer({ style }: OfpViewerProps) {
-  return <View style={[style, { alignItems: 'center', justifyContent: 'center' }]}><Text>The OFP is shown on iPad.</Text></View>;
+export function OfpViewer({ style, uri }: OfpViewerProps) {
+  return <View testID="ofp-pdf" accessibilityLabel={uri} style={[style, { alignItems: 'center', justifyContent: 'center' }]}><Text>Browser check only. On iPad the original PDF is shown here.</Text></View>;
 }
