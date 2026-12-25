@@ -9,14 +9,7 @@ appId: com.pilotbrief.app
 - tapOn: "Start using PilotBrief"
 - extendedWaitUntil: { visible: "Import an OFP", timeout: 20000 }
 - takeScreenshot: 02-flights
-- tapOn: "Choose PDF"
-# Apple's file picker shows nothing of itself to a test, so it is tapped by place: On My iPad, then the only file.
-- waitForAnimationToEnd
-- tapOn: { point: "15%,27%" }
-- waitForAnimationToEnd
-- takeScreenshot: 03-picker
-- tapOn: { point: "48%,14%" }
-- extendedWaitUntil: { visible: "Block, 116,400", timeout: 60000 }
+- runFlow: { file: pick-file.yaml, env: { EXPECT: "Block, 116,400" } }
 - takeScreenshot: 04-preflight
 - tapOn: "Block, 116,400"
 - extendedWaitUntil: { visible: "Published in the OFP", timeout: 10000 }

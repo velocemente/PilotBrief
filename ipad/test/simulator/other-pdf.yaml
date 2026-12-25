@@ -4,12 +4,7 @@ appId: com.pilotbrief.app
 ---
 - launchApp
 - extendedWaitUntil: { visible: "Import an OFP", timeout: 60000 }
-- tapOn: "Choose PDF"
-- waitForAnimationToEnd
-- tapOn: { point: "15%,27%" }
-- waitForAnimationToEnd
-- tapOn: { point: "48%,14%" }
-- extendedWaitUntil: { visible: "PDF without a briefing", timeout: 60000 }
+- runFlow: { file: pick-file.yaml, env: { EXPECT: "PDF without a briefing" } }
 - extendedWaitUntil: { visible: "1 / 1", timeout: 20000 }
 - takeScreenshot: 13-pdf-without-briefing
 - tapOn: "All flights"

@@ -1,0 +1,16 @@
+# Takes the only file in "On My iPad". Apple's file picker shows nothing of itself to a test, not even that it is
+# ready, and a tap that comes too early is lost. So it is tapped by place, again until the app answers with EXPECT.
+appId: com.pilotbrief.app
+---
+- tapOn: "Choose PDF"
+- waitForAnimationToEnd
+- repeat:
+    times: 4
+    while: { notVisible: "${EXPECT}" }
+    commands:
+      - tapOn: { point: "15%,27%" }
+      - waitForAnimationToEnd
+      - takeScreenshot: 03-picker
+      - tapOn: { point: "48%,14%" }
+      - extendedWaitUntil: { visible: "${EXPECT}", timeout: 25000, optional: true }
+- assertVisible: "${EXPECT}"
