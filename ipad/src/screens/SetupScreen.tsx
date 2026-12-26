@@ -6,13 +6,12 @@ import { operatorById, OPERATORS } from '../../core/operators';
 import type { Settings } from '../storage.types';
 import { useApp } from '../state';
 import { radius, sp, useColors } from '../theme';
-import { Button, Card, Icon, Row, Segmented, Stepper, T } from '../ui';
+import { Brand, Button, Card, Icon, Row, Segmented, Stepper, T } from '../ui';
 import { LocationRow } from './LocationRow';
 import { LicenseEntry } from './LicenseEntry';
 
 export function SetupScreen() {
   const { license, saveSettings } = useApp();
-  const c = useColors();
   const inset = useSafeAreaInsets();
   const [beta, setBeta] = useState(false);
   const [step, setStep] = useState<'license' | 'operator'>(license?.status === 'valid' ? 'operator' : 'license');
@@ -23,7 +22,7 @@ export function SetupScreen() {
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', alignItems: 'center', padding: sp.xl, paddingTop: inset.top + sp.xl }}>
         <View style={{ width: '100%', maxWidth: 560, gap: sp.xl }}>
           <View style={{ gap: sp.s }}>
-            <T size="title" bold accessibilityRole="header" style={{ color: c.brand }}>PilotBrief</T>
+            <Brand />
             <T tone="soft">{step === 'license' ? 'Enter your license key. The key is checked on this iPad, so no network is needed.' : 'Choose your operator. You can change all of this later in Settings.'}</T>
           </View>
           {step === 'license' ? (

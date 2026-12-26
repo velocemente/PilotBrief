@@ -31,6 +31,12 @@ npx expo run:ios         # on a Mac
 
 Never put real OFP data in this folder, a pull request or a screenshot: the repository is public.
 
+## Design
+
+The screens follow the PilotBrief System design (Style A). Its colours, sizes and widths are in `src/theme.tsx`, its parts
+in `src/ui.tsx`. Three things differ on purpose: numbers are shown in full as published (116,400, not 116.4), crew are
+shown by role because names are not kept, and the PDF reader is Apple's.
+
 ## The OFP is always the original PDF
 
 An uploaded PDF is kept byte for byte and shown only by `src/screens/PdfPages.tsx`, in Apple's PDF reader. Text the app

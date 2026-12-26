@@ -106,9 +106,17 @@ test('a flight from setup to descent', async () => {
   await see(page, 'Arrival fuel (KGS)');
   await shot(page, '06-descent');
   await page.getByRole('tab', { name: /^Airports/ }).click();
-  await page.getByRole('tab', { name: /^RJAA/ }).click();
   await see(page, 'RWY 16L/34R');
   await shot(page, '07-airports');
+  // A report opens in its own window, as wrapped text or with the lines of the source.
+  await b(page, 'Weather').click();
+  await page.getByRole('tab', { name: 'Source lines' }).click();
+  await page.getByRole('tab', { name: 'Fit text' }).click();
+  await shot(page, '07b-report');
+  await b(page, 'Done').click();
+  await page.getByRole('tab', { name: 'Source lines' }).waitFor({ state: 'detached' });
+  await b(page, /^RJAA, DEST/).click();             // closes the card
+  await page.getByText('RWY 16L/34R').waitFor({ state: 'detached' });
   await page.getByRole('tab', { name: 'Alternates' }).click();
   await see(page, 'MORA 4000 ft');
   await page.getByRole('tab', { name: 'OFP' }).click();
@@ -118,6 +126,9 @@ test('a flight from setup to descent', async () => {
   await b(page, 'All flights').click();
   await b(page, /^TST4120/).click();
   await b(page, /^OUT time, 1930Z/).waitFor();
+  await b(page, /^OEI runway/).click();
+  await page.getByRole('radio', { name: '16L' }).click();
+  await b(page, 'OEI runway, 16L').waitFor();
   assert.equal(await page.getByLabel('ATIS notes').inputValue(), 'demo note');
   assert.deepEqual(errors, []);
   assert.deepEqual(outside, [], 'the app contacted another address');

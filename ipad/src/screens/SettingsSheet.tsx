@@ -19,8 +19,8 @@ export function SettingsSheet({ visible, onClose }: { visible: boolean; onClose:
         {l ? (
           <>
             <Row label="Holder"><T>{l.holder}</T></Row>
-            <Row label="Valid until"><T mono>{l.expires ?? 'No end date'}</T>{license!.status === 'expired' ? <Badge level="red" label="ENDED" /> : null}</Row>
-            <Row label="Key number" last><T mono>{l.id}</T></Row>
+            <Row label="Valid until"><T num>{l.expires ?? 'No end date'}</T>{license!.status === 'expired' ? <Badge level="red" label="ENDED" /> : null}</Row>
+            <Row label="Key number" last><T num>{l.id}</T></Row>
             <Button kind="danger" label="Remove license key" onPress={() => void removeLicense()} />
           </>
         ) : (

@@ -22,6 +22,12 @@ appId: com.pilotbrief.app
 - takeScreenshot: 06-enroute
 - tapOn: "Airports.*"
 - takeScreenshot: 07-airports
+- tapOn: { text: "Weather", index: 0 }
+- extendedWaitUntil: { visible: "Source lines", timeout: 10000 }
+- waitForAnimationToEnd
+- takeScreenshot: 07-report
+- tapOn: "Done"
+- extendedWaitUntil: { notVisible: "Source lines", timeout: 10000 }
 - tapOn: "OFP"
 - waitForAnimationToEnd
 - takeScreenshot: 08-ofp
