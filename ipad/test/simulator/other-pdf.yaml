@@ -1,0 +1,11 @@
+# After import.yaml, with the file in "On My iPad" replaced by a PDF that is not a flight plan:
+# there is no briefing, and the PDF is still shown as it is.
+appId: com.pilotbrief.app
+---
+- launchApp
+- extendedWaitUntil: { visible: "Import an OFP", timeout: 60000 }
+- runFlow: { file: pick-file.yaml, env: { EXPECT: "PDF without a briefing" } }
+- extendedWaitUntil: { visible: "1 / 1", timeout: 20000 }
+- takeScreenshot: 13-pdf-without-briefing
+- tapOn: "All flights"
+- extendedWaitUntil: { visible: "Import an OFP", timeout: 10000 }

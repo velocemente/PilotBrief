@@ -1,0 +1,124 @@
+name: iPad app
+
+# Only for changes to the iPad app or to the PWA file it takes its rules from. It never deploys anything.
+on:
+  pull_request:
+    paths: ['ipad/**', 'index.html', '.github/workflows/ipad.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ipad-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: ipad
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: ipad/package-lock.json }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run test:screens
+
+  simulator:
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      EXPO_NO_TELEMETRY: '1'
+      MAESTRO_CLI_NO_ANALYTICS: '1'
+      MAESTRO_DRIVER_STARTUP_TIMEOUT: '180000'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: ipad/package-lock.json }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - name: Newest installed Xcode
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
+          xcodebuild -version
+      - run: npm ci
+      # The same app is not built twice: a change to the tests alone uses the last build.
+      - id: app
+        uses: actions/cache/restore@v4
+        with:
+          path: ipad/build/Build/Products/Release-iphonesimulator/PilotBrief.app
+          key: ipad-app-${{ hashFiles('index.html', 'ipad/package-lock.json', 'ipad/app.config.ts', 'ipad/App.tsx', 'ipad/index.ts', 'ipad/src/**', 'ipad/core/*', 'ipad/modules/**', 'ipad/scripts/**', 'ipad/assets/**') }}
+      - if: steps.app.outputs.cache-hit != 'true'
+        run: npx expo prebuild --platform ios --no-install
+      - if: steps.app.outputs.cache-hit != 'true'
+        run: cd ios && pod install
+      - name: Build for the simulator
+        if: steps.app.outputs.cache-hit != 'true'
+        run: |
+          set -o pipefail
+          xcodebuild -workspace ios/PilotBrief.xcworkspace -scheme PilotBrief -configuration Release \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO \
+            > xcodebuild.log 2>&1 || { grep -E "error:|error |BUILD FAILED" xcodebuild.log | head -60; tail -30 xcodebuild.log; exit 1; }
+      - if: steps.app.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ipad/build/Build/Products/Release-iphonesimulator/PilotBrief.app
+          key: ${{ steps.app.outputs.cache-primary-key }}
+      - name: Start an iPad with the invented OFP in Files
+        run: |
+          node --no-warnings test/demo/demo-pdf.ts "$RUNNER_TEMP/demo-ofp.pdf" "$RUNNER_TEMP/other.pdf"
+          id=$(xcrun simctl list devices available -j | node -e 'const d=Object.entries(JSON.parse(require("fs").readFileSync(0)).devices).filter(([k])=>/iOS/.test(k)).sort((a,b)=>a[0].localeCompare(b[0],"en",{numeric:true})).flatMap(x=>x[1]).filter(x=>/iPad/.test(x.name));console.log((d.filter(x=>/11-inch/.test(x.name)).pop()||d.pop()).udid)')
+          echo "UDID=$id" >> "$GITHUB_ENV"
+          xcrun simctl boot "$id"; xcrun simctl bootstatus "$id" -b
+          xcrun simctl install "$id" build/Build/Products/Release-iphonesimulator/PilotBrief.app
+          xcrun simctl launch "$id" com.apple.DocumentsApp || true
+          sleep 15
+          for g in ~/Library/Developer/CoreSimulator/Devices/$id/data/Containers/Shared/AppGroup/*/; do
+            if /usr/libexec/PlistBuddy -c 'Print MCMMetadataIdentifier' "$g/.com.apple.mobile_container_manager.metadata.plist" 2>/dev/null | grep -q FileProvider.LocalStorage; then
+              mkdir -p "$g/File Provider Storage"; cp "$RUNNER_TEMP/demo-ofp.pdf" "$g/File Provider Storage/"; echo "FILES=$g/File Provider Storage" >> "$GITHUB_ENV"
+            fi
+          done
+          xcrun simctl terminate "$id" com.apple.DocumentsApp || true
+          xcrun simctl location "$id" set 50.205,-30.7516667
+          xcrun simctl launch "$id" com.pilotbrief.app
+          sleep 10
+          xcrun simctl spawn "$id" launchctl list | grep pilotbrief || echo "::error::The app is not running 10 seconds after it was opened"
+      - name: Use the app
+        run: |
+          curl -fsSL https://get.maestro.mobile.dev | bash
+          mkdir -p shots && cd shots
+          ~/.maestro/bin/maestro --device "$UDID" test ../test/simulator/import.yaml
+          cp "$RUNNER_TEMP/other.pdf" "$FILES/demo-ofp.pdf"
+          ~/.maestro/bin/maestro --device "$UDID" test ../test/simulator/other-pdf.yaml
+      - name: What the app reported
+        if: failure()
+        run: |
+          xcrun simctl spawn "$UDID" log show --last 15m --style compact --predicate 'process == "PilotBrief" AND (messageType == error OR messageType == fault OR subsystem == "com.facebook.react.log")' | tail -60 | cut -c1-600 || true
+          for f in $(ls -t ~/Library/Logs/DiagnosticReports/PilotBrief*.ips 2>/dev/null | head -2); do
+            node -e 'const t=require("fs").readFileSync(process.argv[1],"utf8");const j=JSON.parse(t.slice(t.indexOf("\n")));console.log(JSON.stringify({exception:j.exception,asi:j.asi,termination:j.termination},null,1));for(const f of [...(j.lastExceptionBacktrace||[]),...(j.threads.find(x=>x.triggered)?.frames||[])].slice(0,40))console.log((j.usedImages[f.imageIndex]||{}).name,f.symbol||f.imageOffset)' "$f" || head -c 3000 "$f"
+          done
+          ~/.maestro/bin/maestro --device "$UDID" hierarchy 2>/dev/null | grep -E '"(accessibilityText|title|value)" : ".+"' | sort -u | head -80 || true
+      - name: What the iPad shows
+        if: always()
+        run: |
+          mkdir -p shots; xcrun simctl io "$UDID" screenshot shots/zz-last.png || true
+          find ~/.maestro/tests -name '*.png' -exec cp {} shots/ \; || true
+      # Small copies in the log, for reviewers who can read the log but not download the file below.
+      - name: Small screenshots
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/small"
+          for f in shots/*.png; do
+            n=$(basename "$f" .png); sips -Z 900 -s format jpeg -s formatOptions 55 "$f" --out "$RUNNER_TEMP/small/$n.jpg" >/dev/null
+            echo "IMAGE $n"; base64 -b 4000 -i "$RUNNER_TEMP/small/$n.jpg"; echo "END"
+          done
+      # Invented data only (test/demo).
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: ipad-screenshots, path: ipad/shots, retention-days: 14 }

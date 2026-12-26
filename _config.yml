@@ -1,0 +1,2 @@
+# The site is the PWA only. The iPad app source is not part of it.
+exclude: [ipad, node_modules, vendor, Gemfile, Gemfile.lock]

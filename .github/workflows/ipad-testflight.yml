@@ -1,0 +1,92 @@
+name: iPad app to TestFlight
+
+# Started by hand (Actions, "Run workflow"): builds the beta for real iPads and sends it to TestFlight.
+# On a pull request it only proves that the build for real iPads works; it signs and sends nothing.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['ipad/app.config.ts', 'ipad/package-lock.json', 'ipad/modules/**', '.github/workflows/ipad-testflight.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testflight-${{ github.ref }}
+
+defaults:
+  run:
+    working-directory: ipad
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      EXPO_NO_TELEMETRY: '1'
+      EXPO_PUBLIC_CHANNEL: beta
+      PB_BUNDLE_ID: com.pilotbrief.app
+      PB_BUILD_NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}
+      SEND: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+    steps:
+      - name: The Apple access is there
+        if: github.event_name == 'workflow_dispatch'
+        working-directory: .
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          missing=0
+          [ "$SEND" = true ] || { echo "::error::Run this from the main branch."; missing=1; }
+          for n in APPLE_TEAM_ID ASC_ISSUER_ID ASC_KEY_ID ASC_KEY_P8; do [ -n "${!n}" ] || { echo "::error::The secret $n is missing."; missing=1; }; done
+          [ -z "$ASC_KEY_P8" ] || grep -q "BEGIN PRIVATE KEY" <<<"$ASC_KEY_P8" || { echo "::error::ASC_KEY_P8 must hold the whole text of the .p8 file, with its first and last line."; missing=1; }
+          exit $missing
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: ipad/package-lock.json }
+      - name: Newest installed Xcode
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
+          xcodebuild -version
+      - run: npm ci
+      - run: npm run typecheck && npm test
+      - run: npx expo prebuild --platform ios --no-install
+      - run: cd ios && pod install
+      # Not signed here; the export below signs it for the App Store. Signing the archive itself
+      # would need a registered iPad and a new developer certificate on every run.
+      - name: Build for iPad
+        run: |
+          set -o pipefail
+          xcodebuild archive -workspace ios/PilotBrief.xcworkspace -scheme PilotBrief -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/PilotBrief.xcarchive" -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            > xcodebuild.log 2>&1 || { grep -E "error:|error |FAILED" xcodebuild.log | head -60; tail -30 xcodebuild.log; exit 1; }
+          app="$RUNNER_TEMP/PilotBrief.xcarchive/Products/Applications/PilotBrief.app"
+          for k in CFBundleIdentifier CFBundleShortVersionString CFBundleVersion MinimumOSVersion DTSDKName; do echo "$k $(/usr/libexec/PlistBuddy -c "Print $k" "$app/Info.plist")"; done
+          test -s "$app/main.jsbundle"; lipo -archs "$app/PilotBrief"; /usr/libexec/PlistBuddy -c "Print ApplicationProperties" "$RUNNER_TEMP/PilotBrief.xcarchive/Info.plist"; du -sh "$app"
+      - name: Sign for the App Store and send to TestFlight
+        if: env.SEND == 'true'
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          umask 077
+          key="$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8"; trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$ASC_KEY_P8" > "$key"
+          export_app() {   # $1: export (a file here) or upload
+            /usr/libexec/PlistBuddy -c 'Clear dict' -c 'Add method string app-store-connect' -c "Add destination string $1" -c 'Add signingStyle string automatic' \
+              -c "Add teamID string $APPLE_TEAM_ID" -c 'Add manageAppVersionAndBuildNumber bool false' "$RUNNER_TEMP/$1.plist"
+            xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/PilotBrief.xcarchive" -exportOptionsPlist "$RUNNER_TEMP/$1.plist" -exportPath "$RUNNER_TEMP/$1" \
+              -allowProvisioningUpdates -authenticationKeyPath "$key" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+          }
+          # Looked at before it is sent: without these two the license key could not be kept, or TestFlight would refuse the build.
+          export_app export
+          unzip -q "$RUNNER_TEMP"/export/*.ipa -d "$RUNNER_TEMP/ipa"
+          codesign -d --entitlements - --xml "$RUNNER_TEMP"/ipa/Payload/PilotBrief.app > "$RUNNER_TEMP/signed.plist"
+          [ "$(/usr/libexec/PlistBuddy -c 'Print application-identifier' "$RUNNER_TEMP/signed.plist")" = "$APPLE_TEAM_ID.$PB_BUNDLE_ID" ]
+          [ "$(/usr/libexec/PlistBuddy -c 'Print beta-reports-active' "$RUNNER_TEMP/signed.plist")" = true ]
+          export_app upload
+          echo "Sent build $PB_BUILD_NUMBER. It shows in TestFlight when Apple has processed it." >> "$GITHUB_STEP_SUMMARY"
